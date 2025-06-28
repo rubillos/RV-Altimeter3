@@ -232,7 +232,7 @@ bool PacketMonitor::getPacket(TPMSPacket* packet) {
                 packet->error = true;
 
                 for (auto i=0; i<7; i++) {
-                    packet->bytes[0] = newPacket[i+1];
+                    packet->bytes[i] = newPacket[i+1];
                 }
 
                 if (lastPacket.error) {
