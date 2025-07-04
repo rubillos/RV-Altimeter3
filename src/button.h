@@ -111,6 +111,7 @@ class SlashButton : public Button {
 				_dataDisplay.drawThickLine(_display, _rect.x+5, _rect.y+_rect.h-6, _rect.x+_rect.w-6, _rect.y+5, 5, RA8875_RED, true);
 			}
 		};
+		SlashButton* altButton = NULL;
 	private:
 		bool _state;
 };

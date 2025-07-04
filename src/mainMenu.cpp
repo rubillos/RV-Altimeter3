@@ -82,10 +82,20 @@ bool toggleFakeGPS(Menu* menu, SlashButton* button) {
 	return false;
 }
 
-bool toggleKPHMode(Menu* menu, SlashButton* button) {
+bool setMPHMode(Menu* menu, SlashButton* button) {
 	delay(buttonFlashTime);
-	_gps.setKPHMode(!_gps.isKPHMode());
-	button->setState(_gps.isKPHMode());
+	button->setState(true);
+	button->altButton->setState(false);
+	_gps.setKPHMode(false);
+	menu->prefsDirty();
+	return false;
+}
+
+bool setKPHMode(Menu* menu, SlashButton* button) {
+	delay(buttonFlashTime);
+	button->setState(true);
+	button->altButton->setState(false);
+	_gps.setKPHMode(true);
 	menu->prefsDirty();
 	return false;
 }
@@ -435,19 +445,20 @@ void runMainMenu() {
 	constexpr uint16_t mb_w = 500;
 	constexpr uint16_t mb_h = 48;
 	constexpr uint16_t mb_gap = buttonVPriorBelow | 17;
-	constexpr uint16_t mb_gap2 = buttonVPriorBelow | 37;
+	constexpr uint16_t mb_gap2 = buttonVPriorBelow | 38;
 
 	Header headerSystemInfo(0,  0, 800, 60, "System Info", headerScheme);
 	Button buttonCalibrate(buttonHCenter, mb_gap, mb_w, mb_h, "Calibrate Screen", mainButtonScheme);
 	Button buttonGPSInfo(buttonHCenter,  mb_y, mb_w, mb_h, "GPS Status", mainButtonScheme);
 	Button buttonFontInfo(buttonHCenter, mb_gap, mb_w, mb_h, "Font Test", mainButtonScheme);
-	SlashButton buttonDimScreen(100, mb_gap2, 282, mb_h, "Dim Screen", fakeButtonScheme);
-	SlashButton buttonKPHMode(418, buttonVPriorSame, 282, mb_h, "Kilometers Per Hour", fakeButtonScheme);
-	SlashButton buttonFakeGPS(100, mb_gap2, 282, mb_h, "Fake GPS", fakeButtonScheme);
-	SlashButton buttonFakePackets(418, buttonVPriorSame, 282, mb_h, "Fake Sensors", fakeButtonScheme);
+	SlashButton buttonDimScreen(150, mb_gap2, 233, mb_h, "Dim Screen", fakeButtonScheme);
+	SlashButton buttonMPHMode(418, buttonVPriorSame, 117, mb_h, "MPH", fakeButtonScheme);
+	SlashButton buttonKPHMode(418+115, buttonVPriorSame, 117, mb_h, "KPH", fakeButtonScheme);
+	SlashButton buttonFakeGPS(150, mb_gap, 233, mb_h, "Fake GPS", fakeButtonScheme);
+	SlashButton buttonFakePackets(419, buttonVPriorSame, 231, mb_h, "Fake Sensors", fakeButtonScheme);
 	VoltageLabel systemVoltage(100, lowerRowV, 600, 58, "    Voltage=%0.2f    ", systemTextScheme);
 	Button* systemInfoMenu[] = { &headerSystemInfo, &buttonBack, &buttonGPSInfo, &buttonFontInfo, 
-						&buttonDimScreen, &buttonKPHMode, &buttonFakeGPS, &buttonFakePackets, &systemVoltage, NULL };
+						&buttonDimScreen, &buttonMPHMode, &buttonKPHMode, &buttonFakeGPS, &buttonFakePackets, &systemVoltage, NULL };
 
 	//-------------------------------------
 	Header headerFontStatus(0,  0, 800, 60, "Font Test", headerScheme);
@@ -492,8 +503,12 @@ void runMainMenu() {
 
 	buttonDimScreen.setState(screenCanDim());
 	buttonDimScreen.touchFunc = (bool(*)(void*, void*))toggleDimScreen;
+	buttonMPHMode.setState(!_gps.isKPHMode());
+	buttonMPHMode.altButton = &buttonKPHMode;
+	buttonMPHMode.touchFunc = (bool(*)(void*, void*))setMPHMode;
 	buttonKPHMode.setState(_gps.isKPHMode());
-	buttonKPHMode.touchFunc = (bool(*)(void*, void*))toggleKPHMode;
+	buttonKPHMode.altButton = &buttonMPHMode;
+	buttonKPHMode.touchFunc = (bool(*)(void*, void*))setKPHMode;
 
 	buttonFakeGPS.setState(_gps.fakeGPS());
 	buttonFakeGPS.touchFunc = (bool(*)(void*, void*))toggleFakeGPS;
