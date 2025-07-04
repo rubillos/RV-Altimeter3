@@ -3,7 +3,8 @@
 
 GPSData _gpsData;
 
-constexpr float speedMax = 80.0;
+constexpr float speedMaxMPH = 80.0;
+constexpr float speedMaxKPH = 130.0;
 constexpr float speedMin = 0.0;
 constexpr float altitudeMax = 18000.0;
 constexpr float altitudeMin = -400.0;
@@ -92,7 +93,7 @@ bool GPS::update() {
 
 		float newSpeed = (float)_gps.getGroundSpeed() / (_kphMode ? SPEED_TO_FLOAT_KPH : SPEED_TO_FLOAT_MPH);
 
-		if (_gpsData.haveFix && newSpeed >= speedMin && newSpeed < speedMax) {
+		if (_gpsData.haveFix && newSpeed >= speedMin && newSpeed <= (_kphMode ? speedMaxKPH : speedMaxMPH)) {
 			_gpsData.speed = newSpeed;
 			_gpsData.speedIsKPH = _kphMode;
 		}
@@ -188,10 +189,10 @@ bool GPS::update() {
 		}
 
 		if (_speedAccumulate->full()) {
-			int16_t speedMax = _speedAccumulate->maximum(0);
+			int16_t maxSpeed = _speedAccumulate->maximum(0);
 			int16_t altitudeMax = _altitudeAccumulate->maximum(0);
 
-			speedHistory->addSample(speedMax);
+			speedHistory->addSample(maxSpeed);
 			altitudeHistory->addSample(altitudeMax);
 
 			_speedAccumulate->reset();
