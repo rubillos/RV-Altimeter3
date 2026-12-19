@@ -42,6 +42,8 @@ typedef struct {
 	int16_t h;
 } ButtonRect;
 
+class Menu;
+
 class Button {
 	public:
 		Button(int16_t x, int16_t y, int16_t w, int16_t h, String title, ButtonScheme& scheme) :
@@ -60,8 +62,8 @@ class Button {
 		void hide();
 		void show();
 
-		bool (*touchFunc)(void*, void*) = NULL;
-		Button** subButtons;
+		bool (*touchFunc)(Menu*, Button*) = nullptr;
+		Button** subButtons = nullptr;
 
 		virtual void setTitle(String title) { _title = title; _dirty = true; };
 		virtual String title() { return _title; };
@@ -87,12 +89,12 @@ class Button {
 		void computeScreenRect();
 
 		bool _visible;
-		int16_t _titleInset;
+		int16_t _titleInset = 0;
 		String _title;
 		ButtonScheme _scheme;
 
 		bool _dirty;
-		ButtonRect _rect;
+		ButtonRect _rect{};
 };
 
 class StateButton : public Button {
@@ -105,8 +107,8 @@ class StateButton : public Button {
 		uint8_t refresh() {
 			return _dirty ? buttonRefreshRedraw : buttonRefreshNone;
 		};
-		StateButton* altButton = NULL;
-	private:
+		StateButton* altButton = nullptr;
+	protected:
 		bool _state;
 };
 
@@ -117,12 +119,10 @@ class SlashButton : public StateButton {
 		};
 		void draw(bool pressed=false, bool forceBackground=false) {
 			Button::draw(pressed, forceBackground);
-			if (!_state) {
+			if (visible() && !_state) {
 				_dataDisplay.drawThickLine(_display, _rect.x+5, _rect.y+_rect.h-6, _rect.x+_rect.w-6, _rect.y+5, 5, RA8875_RED, true);
 			}
 		};
-	private:
-		bool _state;
 };
 
 class Label : public Button {
@@ -179,7 +179,7 @@ class FloatLabel : public Label {
 		};
 	protected:
 		float* _param[4] = { NULL, NULL, NULL, NULL };
-		float _values[4];
+		float _values[4]{};
 };
 
 class StringLabel : public Label {

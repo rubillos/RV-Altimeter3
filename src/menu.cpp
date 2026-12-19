@@ -16,48 +16,56 @@ void Menu::run(Button** currentMenu) {
 	bool done = false;
 	bool needUpdate = true;
 	bool refreshFast = false;
-	static elapsedMillis refreshTime;
+	elapsedMillis refreshTime;
+	Button* pressed = nullptr;
+	uint32_t pressedAt = 0;
 
 	setupButtons(currentMenu);
 
-	while (!done) {
+	while (!done && _touchScreen.displayReady()) {
+		// Keep the pressed state visible without blocking the radio and GPS.
 		tsPoint_t touchPt;
-		
-		if (!needUpdate && _touchScreen.screenTouch(&touchPt)) {
-			Button* button = hitButton(currentMenu, touchPt, true);
-			
-			if (button) {
-				if (button->touchFunc) {
-					_goBack = false;
-					bool update = button->touchFunc(this, button);
-					if (_finish) {
-						done = true;
-					}
-					else if (_goBack) {
-						if (_menuStackIndex > 0) {
-							currentMenu = _menuStack[--_menuStackIndex];
-							needUpdate = true;
-						}
-						else {
-							done = true;
-						}
-					}
-					else if (update) {
+		if (!pressed && !needUpdate && _touchScreen.screenTouch(&touchPt)) {
+			if (!_touchScreen.displayReady()) break;
+			pressed = hitButton(currentMenu, touchPt, true);
+			pressedAt = millis();
+		}
+		if (pressed && millis() - pressedAt >= buttonFlashTime) {
+			Button* button = pressed;
+			pressed = nullptr;
+			if (button->touchFunc) {
+				_goBack = false;
+				bool update = button->touchFunc(this, button);
+				if (!_touchScreen.displayReady()) break;
+				if (_finish) {
+					done = true;
+				}
+				else if (_goBack) {
+					if (_menuStackIndex > 0) {
+						currentMenu = _menuStack[--_menuStackIndex];
 						needUpdate = true;
 					}
 					else {
-						button->draw(false, true);
+						done = true;
 					}
 				}
-				else if (button->subButtons) {
-					_menuStack[_menuStackIndex++] = currentMenu;
-					currentMenu = button->subButtons;
-					setupButtons(currentMenu);
+				else if (update) {
 					needUpdate = true;
-					delay(buttonFlashTime);
 				}
-				_display.textTransparent(RA8875_BLACK);
+				else {
+					button->draw(false, true);
+				}
 			}
+			else if (button->subButtons && _menuStackIndex < countof(_menuStack)) {
+				_menuStack[_menuStackIndex++] = currentMenu;
+				currentMenu = button->subButtons;
+				setupButtons(currentMenu);
+				needUpdate = true;
+			}
+			else {
+				button->draw(false, true);
+			}
+			_display.textTransparent(RA8875_BLACK);
 		}
 
 		if (needUpdate || _redrawAlt) {
@@ -76,6 +84,7 @@ void Menu::run(Button** currentMenu) {
 			}
 
 			drawButtons(currentMenu);
+			if (!_touchScreen.displayReady()) break;
 			_display.textTransparent(RA8875_BLACK);
 
 			if (_redrawAlt) {
@@ -86,7 +95,7 @@ void Menu::run(Button** currentMenu) {
 
 		systemUpdate();
 
-		if (refreshFast || refreshTime > refreshRate) {
+		if (!pressed && (refreshFast || refreshTime > refreshRate)) {
 			refreshTime = 0;
 			refreshFast = false;
 
@@ -106,9 +115,11 @@ void Menu::run(Button** currentMenu) {
 			}
 		}
 
-		if (_prefsDirty && (_prefsDirtyTime > prefWriteTime || done)) {
+		if (_prefsDirty && _prefsDirtyTime > prefWriteTime) {
 			_prefs.writePrefs();
 			_prefsDirty = false;
 		}
 	}
+	// An interrupted menu can still contain confirmed setting changes.
+	if (_prefsDirty) _prefs.writePrefs();
 }

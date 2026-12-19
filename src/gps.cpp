@@ -1,222 +1,237 @@
 #include "gps.h"
-#include "prefs.h"
+#include <sunset.h>
 
-GPSData _gpsData;
+GPSData _gpsData{};
+GPS _gps;
 
-constexpr float speedMaxMPH = 80.0;
-constexpr float speedMaxKPH = 130.0;
-constexpr float speedMin = 0.0;
-constexpr float altitudeMax = 18000.0;
-constexpr float altitudeMin = -400.0;
+namespace {
+constexpr uint16_t configWait = 150;
+constexpr uint32_t pollInterval = 25;
+constexpr uint32_t staleInterval = 1500;
+constexpr uint32_t retryInterval = 5000;
+constexpr float mphToKph = 1.609344f;
+constexpr float movingThresholdMPH = 2.0f;
+constexpr int32_t maxSpeedMmPerSec = 36111; // 130 km/h, in NAV-PVT units
 
-int16_t speeds[] = { 5, 30, 35, 30, 45, 65, 70, 65, 75, 75, 60, 65, 35, 20, 35, 5 };
-int16_t altitudes[] = { 200, 300, 700, 600, 1200, 1100, 1500, 2000, 3000, 2500, 3500, 4000, 5000, 2000, 500, 100 };
-uint16_t fakeIndex = 0;
+// RTClib supports 2000-2099. Guard the month before isValid() indexes its calendar.
+bool validUTC(const UBX_NAV_PVT_data_t& pvt) {
+	return pvt.valid.bits.validDate && pvt.valid.bits.validTime &&
+		pvt.year >= 2000 && pvt.year <= 2099 && pvt.month >= 1 && pvt.month <= 12 &&
+		pvt.day >= 1 && pvt.day <= 31 && pvt.hour < 24 && pvt.min < 60 && pvt.sec < 60;
+}
 
-constexpr uint16_t fakeCount = 16;
-constexpr uint16_t interpCount = 10;
+int16_t nextSunEvent(SunSet& sun, Timezone& zone, const DateTime& local, uint32_t utc, bool sunrise) {
+	DateTime midnight(local.year(), local.month(), local.day());
+	// An Alaska sunset can fall after midnight on the following civil day.
+	for (int day = -1; day <= 1; ++day) {
+		DateTime date = midnight + TimeSpan(day * 86400);
+		sun.setCurrentDate(date.year(), date.month(), date.day());
+		double minutes = sunrise ? sun.calcSunrise() : sun.calcSunset();
+		if (!isfinite(minutes)) continue; // No crossing during polar day or night.
+		uint32_t event = date.unixtime() + (int32_t)(minutes * 60);
+		if (event / 60 >= utc / 60) {
+			// The offset at the event can differ from the current one on DST weekends.
+			return (zone.toLocal(event) / 60) % 1440;
+		}
+	}
+	return -1;
+}
+}
 
 void GPS::begin() {
-	_speedAccumulate = new RingBuff<int16_t>(accumulateCount);
-	_altitudeAccumulate = new RingBuff<int16_t>(accumulateCount);
+	_fakeStart = millis();
+	connect();
+}
 
-	speedHistory = new RingBuff<int16_t>(ringCount);
-	altitudeHistory = new RingBuff<int16_t>(ringCount);
-
-	_stoppedSeconds = 10000;
-
-    if (!_gps.begin(Wire)) { //Connect to the u-blox module using Wire port
-        Serial.println("GPS not found!");
-        while (1);
-    }
-
-	_gps.setNavigationFrequency(4);
-	_gps.setI2CpollingWait(25); 					 // Set i2cPollingWait to 25ms
-	_gps.setI2COutput(COM_TYPE_UBX);                 //Set the I2C port to output UBX only (turn off NMEA noise)
-	_gps.saveConfigSelective(VAL_CFG_SUBSEC_IOPORT); //Save (only) the communications port settings to flash and BBR
-	if (!_gps.setDynamicModel(DYN_MODEL_AUTOMOTIVE)) {
-		Serial.println("* setDynamicModel failed!");
+void GPS::connect() {
+	_online = _gps.begin(Wire, 0x42, configWait);
+	if (_online) {
+		// Configure RAM on each connection. Do not write the receiver's flash on retries.
+		if (!_gps.setI2COutput(COM_TYPE_UBX, configWait)) Serial.println("GPS UBX output setup failed");
+		if (!_gps.setNavigationFrequency(4, configWait)) Serial.println("GPS 4 Hz setup failed");
+		_gps.setI2CpollingWait(pollInterval);
+		if (!_gps.setDynamicModel(DYN_MODEL_AUTOMOTIVE, configWait)) Serial.println("GPS automotive model unavailable");
+		_autoPVT = _gps.setAutoPVT(true, true, configWait);
+		if (!_autoPVT) {
+			_gps.assumeAutoPVT(false);
+			Serial.println("GPS automatic reports unavailable, polling NAV-PVT");
+		}
 	}
-
-	// _gps.enableDebugging();
-
-	delay(300);
+	_lastReport = millis();
+	Serial.println(_online ? "GPS waiting for NAV-PVT" : "GPS offline, retrying in 5 s");
 }
 
 void GPS::setPowerSaveMode(bool powerSave) {
-	_gps.powerSaveMode(powerSave, 1100);
+	if (_online) _gps.powerSaveMode(powerSave, 1100);
 }
 
-constexpr float DEGREES_TO_FLOAT = 10000000;
-constexpr float HEADING_TO_FLOAT = 100000;
-constexpr float SPEED_TO_FLOAT_MPH = 447.04;
-constexpr float SPEED_TO_FLOAT_KPH = 277.778;
-constexpr float DISTANCE_TO_FLOAT_FLOAT = 304.8;
+void GPS::setKPHMode(bool kph) {
+	if (_kphMode == kph) return;
+	_kphMode = kph;
+	_gpsData.speedIsKPH = kph;
+	_gpsData.speed = _speedMPH * (kph ? mphToKph : 1.0f);
+	speedHistory.reset(); // Never draw two different units on one axis.
+}
 
-constexpr float movingThreshold = 2.0;
-constexpr uint32_t gpsInterval = 240;
+void GPS::setFakeGPS(bool fakeGPS) {
+	_fakeGPS = fakeGPS;
+	_fakeStart = millis();
+	if (!fakeGPS) selectSource(false);
+}
 
-float altitudeList[] = { 100, 500, 2500, 2000, 3500, 3500, 6000, 6000, 12000, 5000, 5500, 4500 };
-float speedList[] = { 0, 35, 37, 60, 60, 70, 70, 75, 0, 0, 40, 60 };
+void GPS::selectSource(bool simulated) {
+	if (_gpsData.simulated == simulated) return;
+	_gpsData = GPSData{};
+	_gpsData.simulated = simulated;
+	_gpsData.speedIsKPH = _kphMode;
+	_speedMPH = NAN;
+	speedHistory.reset();
+	altitudeHistory.reset();
+}
 
-bool GPS::update() {
-	static bool haveHadFix = false;
+void GPS::loseFix() {
+	if (_gpsData.haveFix) Serial.println("GPS fix lost");
+	_gpsData.haveFix = _gpsData.haveSpeed = _gpsData.haveAltitude = false;
+	_gpsData.movingSeconds = _gpsData.stoppedSeconds = 0;
+}
 
-	static elapsedMillis gpsTime = gpsInterval * 8 / 10;
-	if (gpsTime >= gpsInterval) {
-		gpsTime = 0;
+void GPS::recordMotion(float mph) {
+	bool moving = mph >= movingThresholdMPH;
+	uint32_t now = millis();
+	if (!_gpsData.haveSpeed || moving != _moving) _motionStart = now;
+	_moving = moving;
+	uint32_t seconds = (now - _motionStart) / 1000;
+	_gpsData.movingSeconds = moving ? seconds : 0;
+	_gpsData.stoppedSeconds = moving ? 0 : seconds;
+	_speedMPH = seconds > 5 && mph < 0.5f ? 0 : mph;
+	_gpsData.speed = _speedMPH * (_kphMode ? mphToKph : 1.0f);
+	_gpsData.haveSpeed = true;
 
-		uint16_t year;
-		uint8_t month;
-		uint8_t day;
-		uint8_t hour;
-		uint8_t minute;
-		uint8_t second;
+	if (moving || seconds < 3) {
+		speedHistory.addSample(_gpsData.speed);
+		if (_gpsData.haveAltitude) altitudeHistory.addSample(_gpsData.altitude);
+	}
+}
 
-		_gpsData.haveFix = _gps.getGnssFixOk();
-		_gpsData.haveHadFix |= _gpsData.haveFix;
-
-		year = _gps.getYear();
-		month = _gps.getMonth();
-		day = _gps.getDay();
-		hour = _gps.getHour();
-		minute = _gps.getMinute();
-		second = _gps.getSecond();
-
-		_gpsData.latitude = (float)_gps.getLatitude() / DEGREES_TO_FLOAT;
-		_gpsData.longitude = (float)_gps.getLongitude() / DEGREES_TO_FLOAT;
-
-		if (_gpsData.haveFix) {
-			_gpsData.altitude = _gps.getAltitudeMSL() / DISTANCE_TO_FLOAT_FLOAT;
-			_gpsData.altitude = max(altitudeMin, min(altitudeMax, _gpsData.altitude));
-		}
-
-		float newSpeed = (float)_gps.getGroundSpeed() / (_kphMode ? SPEED_TO_FLOAT_KPH : SPEED_TO_FLOAT_MPH);
-
-		if (_gpsData.haveFix && newSpeed >= speedMin && newSpeed <= (_kphMode ? speedMaxKPH : speedMaxMPH)) {
-			_gpsData.speed = newSpeed;
-			_gpsData.speedIsKPH = _kphMode;
-		}
-
-		_gpsData.heading = (float)_gps.getHeading() / HEADING_TO_FLOAT;
-		_gpsData.satellites = _gps.getSIV();
-		_gpsData.fixType = _gps.getFixType();
-
-		uint32_t readTime = gpsTime;
-
-		if (!_gpsData.haveFix && _fakeGPS) {
-			static elapsedMillis upTime;
-			static float altitudeP;
-			static float speedP;
-			static float curAltitude = -1;
-			static float curSpeed = -1;
-
-			_gpsData.latitude = 37.7775;
-			_gpsData.longitude = -122.416389;
-			year = 2022;
-			month = 9;
-			day = 17;
-			uint32_t milliTime = upTime;
-			uint32_t minutes = milliTime / 1000 / 60;
-			hour = 12 + (minutes / 60);
-			// hour = 1;
-			minute = minutes % 60;
-			second = (milliTime / 1000) % 60;
-			static int16_t headingNum = 0;
-			_gpsData.heading = headingNum;
-			headingNum = (headingNum + 10) % 360;
-
-			float newSpeed = sequenceInterp(speedList, countof(speedList), speedP) * (_kphMode ? 1.6 : 1.0);
-			float newAltitude = sequenceInterp(altitudeList, countof(altitudeList), altitudeP);
-			if (curSpeed == -1) {
-				curSpeed = newSpeed;
-			}
-			else {
-				curSpeed += (newSpeed - curSpeed) * 0.05;
-			}
-			if (curAltitude == -1) {
-				curAltitude = newAltitude;
-			}
-			else {
-				curAltitude += (newAltitude - curAltitude) * 0.05;
-			}
-			_gpsData.speed = curSpeed;
-			_gpsData.speedIsKPH = _kphMode;
-
-			_gpsData.altitude = curAltitude;
-			altitudeP += 0.001;
-			if (altitudeP>1.0) {
-				altitudeP -= 1.0;
-			}
-			speedP += 0.004;
-			if (speedP>1.0) {
-				speedP -= 1.0;
-			}
-			_gpsData.haveFix = (upTime > 2000);
-		}
-
-		static int16_t lastZoneOffset = -7;
-		bool isDST = _zoneCalc.dateIsDST(year, month, day, hour, minute, lastZoneOffset);
-		float zoneOffset = _zoneCalc.zoneOffsetForGPSCoord(_gpsData.latitude, _gpsData.longitude, isDST);
-		int8_t zoneHour = zoneOffset;
-		int8_t zoneMinute = (zoneOffset * 60) - (zoneHour * 60);
-
-		// lastZoneOffset = zoneOffset + (isDST ? 1 : 0);
-		lastZoneOffset = zoneOffset;
-
-		_gpsData.zoneOffset = lastZoneOffset;
-		_gpsData.utcTimeDate = DateTime(year, month, day, hour, minute, second);
-		_gpsData.localTimeDate = _gpsData.utcTimeDate + TimeSpan(0, zoneHour, zoneMinute, 0);
-
-		if (_gpsData.haveFix) {
-			haveHadFix = true;
-			_gpsDataTime = 0;
-		}
-
-		bool moving = _gpsData.speed >= movingThreshold;
-
-		if (moving) {
-			_stoppedSeconds = 0;
-		}
-		else {
-			_movingSeconds = 0;
-
-		}
-
-		if (moving || _stoppedSeconds<(accumulateCount * 3)) {
-			_speedAccumulate->addSample(_gpsData.speed);
-			_altitudeAccumulate->addSample(_gpsData.altitude);
-		}
-
-		if (_speedAccumulate->full()) {
-			int16_t maxSpeed = _speedAccumulate->maximum(0);
-			int16_t altitudeMax = _altitudeAccumulate->maximum(0);
-
-			speedHistory->addSample(maxSpeed);
-			altitudeHistory->addSample(altitudeMax);
-
-			_speedAccumulate->reset();
-			_altitudeAccumulate->reset();
-		}
-
-		_gpsData.movingSeconds = _movingSeconds;
-		_gpsData.stoppedSeconds = _stoppedSeconds;
-
-		if (_gpsData.stoppedSeconds > 5 && _gpsData.speed < 0.5) {
-			_gpsData.speed = 0;
-		}
-
-		// DateTime t = _gpsData.localTimeDate;
-		// Serial.printf("Time: %04d/%02d/%02d %02d:%02d:%02d (off=%d/%f, dst=%d)\n", t.year(), t.month(), t.day(), t.hour(), t.minute(), t.second(), lastZoneOffset, zoneOffset, isDST);
-
-		uint32_t dataTime = gpsTime;
-		Serial.printf("GPS Data (%d/%dmS): Alt=%0.1f, Heading=%0.2f, GMTOffset=%d, fix=%d/%d, sat#=%0.0f, lat=%0.5f, lon=%0.5f, speed=%0.1f\n",
-								readTime, dataTime, _gpsData.altitude, _gpsData.heading, _gpsData.zoneOffset,
-								_gpsData.haveFix, _gpsData.fixType, _gpsData.satellites,
-								_gpsData.latitude,  _gpsData.longitude, _gpsData.speed);
+void GPS::updateClock(const DateTime& utc) {
+	// Refresh on minute boundaries (including DST changes) or after moving
+	// about half a kilometre. Avoid scanning the maps on every 4 Hz report.
+	bool refresh = !_gpsData.haveTime || utc.unixtime() / 60 != _gpsData.utcTimeDate.unixtime() / 60 ||
+		fabsf(_gpsData.latitude - _clockLatitude) >= 0.005f ||
+		fabsf(_gpsData.longitude - _clockLongitude) >= 0.005f;
+	_gpsData.utcTimeDate = utc;
+	_gpsData.haveTime = true;
+	if (!refresh) {
+		_gpsData.localTimeDate = utc + TimeSpan((int32_t)(_gpsData.zoneOffset * 3600));
+		return;
 	}
 
-	return haveHadFix;
+	_clockLatitude = _gpsData.latitude;
+	_clockLongitude = _gpsData.longitude;
+	Timezone zone = _zoneCalc.timezoneForGPSCoord(_clockLatitude, _clockLongitude, utc.unixtime());
+	TimeChangeRule* rule;
+	_gpsData.localTimeDate = DateTime(zone.toLocal(utc.unixtime(), &rule));
+	_gpsData.zoneOffset = rule->offset / 60.0f;
+
+	SunSet sun;
+	sun.setPosition(_gpsData.latitude, _gpsData.longitude, 0);
+	_gpsData.sunriseMinutes = nextSunEvent(sun, zone, _gpsData.localTimeDate, utc.unixtime(), true);
+	_gpsData.sunsetMinutes = nextSunEvent(sun, zone, _gpsData.localTimeDate, utc.unixtime(), false);
 }
 
-GPS _gps;
+void GPS::acceptReport(const UBX_NAV_PVT_data_t& pvt) {
+	bool fix = pvt.flags.bits.gnssFixOK && !pvt.flags3.bits.invalidLlh &&
+		pvt.fixType >= 2 && pvt.fixType <= 4 &&
+		pvt.lat >= -900000000 && pvt.lat <= 900000000 &&
+		pvt.lon >= -1800000000 && pvt.lon <= 1800000000;
+	if (fix) {
+		selectSource(false);
+		_fakeStart = millis();
+	} else if (_gpsData.simulated) {
+		return;
+	}
+
+	_gpsData.satellites = pvt.numSV;
+	_gpsData.fixType = pvt.fixType;
+	if (fix) {
+		if (!_gpsData.haveFix) {
+			Serial.println("GPS fix acquired");
+			_gpsData.haveTime = false; // Recalculate the zone at the recovered position.
+		}
+		_gpsData.haveFix = _gpsData.haveHadFix = true;
+		_gpsData.latitude = pvt.lat / 1e7f;
+		_gpsData.longitude = pvt.lon / 1e7f;
+		_gpsData.heading = ((pvt.headMot % 36000000 + 36000000) % 36000000) / 1e5f;
+		_gpsData.haveAltitude = pvt.fixType != 2;
+		if (_gpsData.haveAltitude) {
+			_gpsData.altitude = max(-400.0f, min(18000.0f, pvt.hMSL / 304.8f));
+		}
+		if (pvt.gSpeed >= 0 && pvt.gSpeed <= maxSpeedMmPerSec) {
+			recordMotion(pvt.gSpeed / 447.04f);
+		} else {
+			_gpsData.haveSpeed = false;
+			_gpsData.movingSeconds = _gpsData.stoppedSeconds = 0;
+		}
+	} else {
+		loseFix();
+	}
+
+	// A receiver can retain valid UTC in a tunnel. Keep the last known position.
+	if (_gpsData.haveHadFix && validUTC(pvt)) {
+		DateTime utc(pvt.year, pvt.month, pvt.day, pvt.hour, pvt.min, pvt.sec);
+		if (utc.isValid()) {
+			updateClock(utc);
+			return;
+		}
+	}
+	_gpsData.haveTime = false;
+}
+
+void GPS::simulate(uint32_t elapsed) {
+	static const float altitudes[] = {100, 500, 2500, 2000, 3500, 3500, 6000, 6000, 12000, 5000, 5500, 4500};
+	static const float speeds[] = {0, 35, 37, 60, 60, 70, 70, 75, 0, 0, 40, 60};
+	selectSource(true);
+	_gpsData.haveFix = _gpsData.haveHadFix = _gpsData.haveAltitude = true;
+	_gpsData.latitude = 37.7775;
+	_gpsData.longitude = -122.416389;
+	_gpsData.heading = ((elapsed / 250) % 36) * 10;
+	float mph = sequenceInterp(speeds, countof(speeds), (elapsed % 62500) / 62500.0f);
+	float feet = sequenceInterp(altitudes, countof(altitudes), (elapsed % 250000) / 250000.0f);
+	_gpsData.altitude = isnan(_gpsData.altitude) ? feet : _gpsData.altitude + (feet - _gpsData.altitude) * 0.05f;
+	recordMotion(isnan(_speedMPH) ? mph : _speedMPH + (mph - _speedMPH) * 0.05f);
+	updateClock(DateTime(2022, 9, 17, 12) + TimeSpan(elapsed / 1000));
+}
+
+bool GPS::update() {
+	uint32_t now = millis();
+	const bool poll = _online && !_autoPVT;
+	if (now - _lastPoll < (poll ? 250 : pollInterval)) return _gpsData.haveHadFix;
+	_lastPoll = now;
+
+	// Check the gap first so a fresh report after a long pause starts a new
+	// motion interval. A no-fix report still proves the I2C link is alive.
+	if (now - _lastReport >= staleInterval && !_gpsData.simulated) {
+		loseFix();
+		_gpsData.haveTime = false;
+		_gpsData.satellites = _gpsData.fixType = 0;
+	}
+
+	// In automatic mode just check the queue. If the receiver rejected auto
+	// output, allow one bounded request per epoch instead of a poll per field.
+	if (_online && _gps.getPVT(poll ? 100 : 0)) {
+		const auto report = _gps.packetUBXNAVPVT->data;
+		_gps.flushPVT();
+		if (report.iTOW != _lastEpoch) {
+			_lastEpoch = report.iTOW;
+			_lastReport = now;
+			acceptReport(report);
+		}
+	}
+	if (_fakeGPS && (!_gpsData.haveFix || _gpsData.simulated) &&
+			now - _fakeStart >= 2000 && now - _lastFake >= 250) {
+		_lastFake = now;
+		simulate(now - _fakeStart);
+	}
+	if (now - _lastReport >= retryInterval) connect();
+	return _gpsData.haveHadFix;
+}

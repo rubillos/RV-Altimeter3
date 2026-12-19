@@ -39,45 +39,29 @@ void DataGraph::draw() {
 	uint16_t drawCount = min(_data->sampleCount(), drawWidth);
 	bool coloredRamps = _upThreshold != 0 || _downThreshold != 0;
 
-	if (drawWidth<drawCount) {
-		drawCount = drawWidth;
-	}
-
 	if (_autoScale) {
-		if (drawCount) {
-			int16_t vMin = _data->minimum(32767) * 9 / 10;
-			int16_t vMax = _data->maximum(-32767) * 11 / 10;
-			uint16_t m1, m2;
-
-			if (vMax - vMin > 1000) {
-				m1 = 1000;
-				m2 = 2000;
-			}
-			else {
-				m1 = 100;
-				m2 = 400;
-			}
-
-			_scaleMin = (uint16_t)(vMin / m1) * m1;
-			int16_t max = (uint16_t)((vMax+(m1-1))/ m1) * m1;
-			int16_t diff = max - _scaleMin;
-			_scaleMax = _scaleMin + (uint16_t)((diff+(m2-1))/m2) * m2;
-			_scaleStep = (_scaleMax-_scaleMin)/4;
-		}
-		else {
-			_scaleMin = 0;
-			_scaleMax = 400;
-			_scaleStep = 100;
-		}
+		// Pad outward even below sea level. Round the lower bound toward -infinity.
+		int vMin = drawCount ? _data->minimum(INT16_MAX) : 0;
+		int vMax = drawCount ? _data->maximum(INT16_MIN) : 0;
+		vMin -= abs(vMin) / 10;
+		vMax += abs(vMax) / 10;
+		const bool wide = vMax - vMin > 1000;
+		const int grid = wide ? 1000 : 100;
+		const int span = wide ? 2000 : 400;
+		_scaleMin = (vMin < 0 ? vMin - grid + 1 : vMin) / grid * grid;
+		// Keep at least one span for empty or flat histories.
+		_scaleMax = _scaleMin + max(1, (vMax - _scaleMin + span - 1) / span) * span;
+		_scaleStep = (_scaleMax - _scaleMin) / 4;
 	}
 
 	int16_t startOffset = _x+_w + (_rightSide ? -1 : -2);
-	int16_t range = max(1, _scaleMax - _scaleMin);
+	const int range = max(1, _scaleMax - _scaleMin);
 	int16_t value = _data->getSample(0);
 
 	for (uint16_t i=0; i<drawCount; i++) {
 		int16_t nextValue = _data->getSample(i+1);
-		int16_t scaled = (value - _scaleMin) * drawHeight / range;
+		const int level = min(range, max(0, value - _scaleMin));
+		const int scaled = level * (drawHeight - 1) / range;
 
 		if (scaled) {
 			uint16_t color = _dataColor;
@@ -100,7 +84,7 @@ void DataGraph::draw() {
 	_outlineBuff->setFont(&FreeSansBold9pt7b);
 	uint16_t textV = _outlineBuff->height() - 3;
 
-	for (uint16_t v=_scaleMin; v<_scaleMax; v+=_scaleStep) {
+	for (int v=_scaleMin; v<_scaleMax; v+=_scaleStep) {
 		uint16_t scaled = (v - _scaleMin) * drawHeight / range;
 		uint16_t vOffset = _y+_h-1-scaled;
 

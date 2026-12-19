@@ -6,7 +6,8 @@
 
 class TouchScreen {
     public:
-        void startDisplay(bool have12v);
+        bool startDisplay(bool have12v);
+        bool displayReady() const;
         void beginTouch();
 
         void enableBacklight(bool enable);
@@ -19,14 +20,16 @@ class TouchScreen {
         bool screenTouch(tsPoint_t* screenPt, tsMatrix_t* matrix=NULL);
         bool touchReady();
         void allowNextRepeat();
-        void clearTouch();
         bool runCalibration(tsMatrix_t* matrix);
         void setTouchMatrix(tsMatrix_t* matrix);
 
     private:
-        tsMatrix_t _matrix;
-        bool _have12v;
-        bool _backlightOn;
+        tsMatrix_t _matrix{};
+        bool _have12v = false;
+        bool _backlightOn = false;
+        bool _spiStarted = false;
+        bool _initialized = false;
+        bool _touchAttached = false;
 };
 
 extern TouchScreen _touchScreen;

@@ -12,7 +12,7 @@ extern const GFXfont* glyphFont;
 class DataDisplay {
 	public:
 		void begin();
-		bool showData(uint16_t* drawIndex, uint32_t time, GPSData* gpsData, uint32_t sunriseTime, uint32_t sunsetTime);
+		bool showData(uint16_t* drawIndex, const GPSData* gpsData);
 		void showCell(Adafruit_GFX& dest, int16_t x, int16_t y, char glyph, String str, int16_t oneOffset, String suffix, const GFXfont* strFont = textFont, const GFXfont* sufFont = suffixFont);
 		String suffixFromDayMinutes(double dayMinutes);
 		String timeFromDayMinutes(double dayMinutes, bool includeSeconds);
@@ -31,6 +31,7 @@ class DataDisplay {
 		void drawInAltLayer();
 		void drawInCurrentLayer();
 		void switchToAltLayer();
+		void resetLayer() { _drawLayer = false; }
 		
 	private:
 		bool _drawLayer = false;

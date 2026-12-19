@@ -3,7 +3,7 @@
 #include "defs.h"
 
 void drawButtons(Button** buttons) {
-    while (*buttons) {
+    while (*buttons && _touchScreen.displayReady()) {
         (*buttons)->draw(false);
         buttons++;
 		_touchScreen.touchRefresh();
@@ -47,13 +47,11 @@ bool Button::hitTestInternal(tsPoint_t pt, ButtonRect rect, uint16_t widen) {
         return false;
     }
 
-    computeScreenRect();
-
-    return ((pt.x>=rect.x-widen) && (pt.x<rect.x+rect.w+2*widen) && (pt.y>=rect.y-widen) && (pt.y<rect.y+rect.h+2*widen));
+    return ((pt.x>=rect.x-widen) && (pt.x<rect.x+rect.w+widen) && (pt.y>=rect.y-widen) && (pt.y<rect.y+rect.h+widen));
 };
 
 bool Button::hitTest(tsPoint_t pt, uint16_t widen) {
-    return hitTestInternal(pt, _rect, widen);
+    return hitTestInternal(pt, rect(), widen);
 };
 
 void Button::setVisible(bool vis) {
@@ -72,7 +70,6 @@ void Button::show() {
 }
 
 ButtonScheme Button::scheme(bool pressed) {
-    uint16_t text, back, border;
     ButtonScheme scheme = _scheme;
 
     scheme.sizeX = max(1, min(4, (int)scheme.sizeX));

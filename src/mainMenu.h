@@ -6,7 +6,6 @@
 #include "textManager.h"
 #include "tires.h"
 #include "packets.h"
-#include "tires.h"
 #include "gps.h"
 #include "prefs.h"
 #include "menu.h"
@@ -28,7 +27,7 @@ class LogView : public Button {
 		void previousPage();
 		void updatePageLabel();
 		uint16_t pageNumber() { return _pageNumber; };
-		void resetPageNumber() { _pageNumber = 0; };
+		void resetPageNumber() { _pageNumber = 0; updatePageLabel(); };
 		uint16_t pageCount() { 
 			if (_packetMonitor.packetLog()) {
 				return (_packetMonitor.packetLog()->length()+logLines-1) / logLines; 
@@ -91,7 +90,7 @@ class VoltageLabel : public FloatLabel {
 		};
 
 	private:
-		float _voltage;
+		float _voltage = 0;
 };
 
 class SensorButton : public Label {
@@ -105,7 +104,7 @@ class SensorButton : public Label {
 		};
 
 		uint32_t sensorID() {
-			return _prefData.sensorIDs[sensorIndex()];
+			return _tireHandler.idForSensor(sensorIndex());
 		};
 
 		ButtonScheme scheme(bool pressed = false) {
@@ -131,14 +130,16 @@ class SensorButton : public Label {
 			uint32_t id = sensorID();
 			if (id) {
 				uint8_t index = sensorIndex();
-				String pressure = _tireHandler.pressureStringForSensor(index, true);
+				bool simulated = _tireHandler.isSimulated(index);
+				String pressure = _tireHandler.pressureStringForSensor(index, !simulated);
 				String temperature = _tireHandler.temperatureStringForSensor(index, 2);
 
 				_colors[0] = Color8to16(_tireHandler.pressureColorForSensor(index));
 				_colors[1] = Color8to16(_tireHandler.temperatureColorForSensor(index));
 
-				char buffer[30];
-				snprintf(buffer, sizeof(buffer), "%06X  (\b1%s\b0,\b2%s\b0)", id, pressure, temperature);
+				char buffer[40];
+				const char* format = simulated ? "%06lX SIM \b1%s\b0 \b2%s\b0" : "%06lX  (\b1%s\b0,\b2%s\b0)";
+				snprintf(buffer, sizeof(buffer), format, (unsigned long)id, pressure.c_str(), temperature.c_str());
 				return String(buffer);
 			}
 			else {
@@ -159,7 +160,7 @@ class SensorButton : public Label {
 
 	private:
 		Label* _label;
-		uint16_t _colors[2];
+		uint16_t _colors[2]{};
 };
 
 class AccelView : public Button {

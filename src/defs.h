@@ -45,7 +45,13 @@ extern void writePrefs();
 extern bool screenCanDim();
 extern void setScreenCanDim(bool dim);
 
-extern float sequenceInterp(float* values, int16_t count, float percent);
+inline float sequenceInterp(const float* values, int16_t count, float percent) {
+	float position = count * percent;
+	uint16_t index = position;
+	float fraction = position - index;
+	index %= count; // A full cycle starts at the first value again.
+	return values[index] + (values[(index + 1) % count] - values[index]) * fraction;
+}
 
 extern bool switchState();
 extern float voltageValue();

@@ -35,12 +35,11 @@ void IRAM_ATTR touchInterrupt() {
     if (!touched && ((interruptDelay > defaultTouchDelay) || (allowRepeat && (time-lastTouchTime)>repeatTouchDelay))) {
         lastTouchTime = time;
         touched = true;
-        _beeper.beep(beepDuration);
     }
 }
 
 void TouchScreen::enableBacklight(bool enable) {
-    if (enable != _backlightOn) {
+    if (displayReady() && enable != _backlightOn) {
         _backlightOn = enable;
 
         if (enable) {
@@ -52,22 +51,37 @@ void TouchScreen::enableBacklight(bool enable) {
     }
 }
 
-void TouchScreen::startDisplay(bool have12v) {
-	LCDSPI.begin(RA8875_SCK, RA8875_MISO, RA8875_MOSI, RA8875_CS);
+bool TouchScreen::displayReady() const {
+    return _initialized && !_display.faulted();
+}
 
-	if (!_display.begin(RA8875_800x480, &LCDSPI)) {
-		Serial.println("RA8875 Not Found!");
-		while (1);
-	}
-
+bool TouchScreen::startDisplay(bool have12v) {
+    _initialized = false;
+    _backlightOn = false;
     _have12v = have12v;
+    if (_touchAttached) {
+        detachInterrupt(RA8875_INT);
+        _touchAttached = false;
+    }
+    interrupted = false;
+    touched = false;
+    allowRepeat = false;
+    if (!_spiStarted) {
+        LCDSPI.begin(RA8875_SCK, RA8875_MISO, RA8875_MOSI, RA8875_CS);
+        _spiStarted = true;
+    }
+    if (!_display.begin(RA8875_800x480, &LCDSPI)) {
+        Serial.println("RA8875 Not Found!");
+        return false;
+    }
 
-	pinMode(RA8875_WAIT, INPUT_PULLUP);
-	_display.setWaitPin(RA8875_WAIT);
+    pinMode(RA8875_WAIT, INPUT_PULLUP);
+    _display.setWaitPin(RA8875_WAIT);
 
-	_display.setLayerMode(true);
-	_display.graphicsMode();                 // go back to graphics mode
-	_display.fillScreen(BLACK8);
+    _display.setLayerMode(true);
+    _display.graphicsMode();
+    _display.fillScreen(BLACK8);
+    if (_display.faulted()) return false;
 
     _display.displayOn(true);
     delay(1);
@@ -75,17 +89,21 @@ void TouchScreen::startDisplay(bool have12v) {
     delay(200);
     _display.PWM1config(true, RA8875_PWM_CLK_DIV1024); // PWM output for backlight
     delay(100);
+    _initialized = true;
     enableBacklight(true);
 
     _displayBuffer8.setTextSize(1);
     _displayBuffer8.setTextWrap(false);
+    return displayReady();
 }
 
 void TouchScreen::beginTouch() {
+    if (!displayReady() || _touchAttached) return;
     pinMode(RA8875_INT, INPUT_PULLUP);
 
     interruptEnableTime = millis();
     attachInterrupt(RA8875_INT, touchInterrupt, FALLING);
+    _touchAttached = true;
     _display.touchEnable(true);
 }
 
@@ -98,8 +116,6 @@ bool TouchScreen::touchReady() {
 }
 
 void TouchScreen::touchRefresh() {
-    bool result = false;
-
     if (interrupted && !touched) {
         uint32_t time = millis();
 
@@ -132,9 +148,9 @@ bool TouchScreen::touchEvent(tsPoint_t* touchPt) {
         // Serial.printf("%d: Was interrupted\n", millis());
 
         uint16_t x, y;
-        _display.touchRead(&x, &y);
-
+        if (!_display.touchRead(&x, &y)) return false;
         if (wasTouched) {
+            _beeper.beep(beepDuration);
             // Serial.printf("Touched: x=0x%3X, y=0x%03X\n", x, y);
 
             touchPt->x = x;
@@ -154,7 +170,8 @@ bool TouchScreen::screenTouch(tsPoint_t* screenPt, tsMatrix_t* matrix) {
         matrix = &_matrix;
     }
 
-    if (matrix->Divider && touchEvent(&touchPt)) {
+    // Always acknowledge pending touch IRQs, even before the first calibration.
+    if (touchEvent(&touchPt) && matrix->Divider) {
         *screenPt = scaleTouchPoint(touchPt, matrix);
         return true;
     }
@@ -215,7 +232,8 @@ ButtonScheme calibrateScheme = { RA8875_YELLOW, RA8875_BLACK, RA8875_BLACK, 3, 3
 Label labelTouchCalibrate(0,  120, 800, 32, "Touch calibration dots...", calibrateScheme);
 
 bool TouchScreen::runCalibration(tsMatrix_t* matrix) {
-    bool result = false;
+    if (!displayReady()) return false;
+    const bool canCancel = matrix->Divider != 0;
     uint8_t dotBits = 0b111;
     tsPoint_t touchPts[3];
     tsPoint_t screenPts[3];
@@ -233,17 +251,15 @@ bool TouchScreen::runCalibration(tsMatrix_t* matrix) {
         _display.fillCircle(screenPts[i].x, screenPts[i].y, calibrationDotSize, RA8875_BLACK);
     }
 
-    buttonBack.draw(false, true);
+    if (canCancel) buttonBack.draw(false, true);
 
     uint16_t one_third = touchMax/3;
     uint16_t two_thirds = touchMax*2/3;
     tsPoint_t pt;
-    bool done = false;
-
-    while (!done && dotBits) {
-        while (!touchEvent(&pt)) {
-            systemUpdate();
-        }
+    while (dotBits) {
+        if (!displayReady()) return false;
+        systemUpdate();
+        if (!touchEvent(&pt)) continue;
 
         Serial.printf("Touch pt: x=0x%3X, y=0x%3X\n", pt.x, pt.y);
 
@@ -258,56 +274,52 @@ bool TouchScreen::runCalibration(tsMatrix_t* matrix) {
         else if (pt.x > two_thirds && pt.y > one_third && pt.y < two_thirds) {
             ptIndex = 2;
         }
-        else if (pt.x < one_third && pt.y > two_thirds) {
+        else if (canCancel && pt.x < one_third && pt.y > two_thirds) {
             buttonBack.draw(true, true);
-            delay(200);
-            done = true;
+            _display.fillScreen(RA8875_BLACK);
+            return false;
         }
 
-        if (!done) {
-            if (ptIndex != -1) {
-                _display.fillCircle(screenPts[ptIndex].x, screenPts[ptIndex].y, calibrationDotSize - 4, RA8875_GREEN);
-                dotBits &= ~(1<<ptIndex);
-                touchPts[ptIndex] = pt;
-            }
-
-            delay(100);
+        if (ptIndex != -1) {
+            _display.fillCircle(screenPts[ptIndex].x, screenPts[ptIndex].y, calibrationDotSize - 4, RA8875_GREEN);
+            dotBits &= ~(1<<ptIndex);
+            touchPts[ptIndex] = pt;
         }
     }
 
-    if (!done && computeCalibrationMatrix(screenPts, touchPts, matrix)) {
-        result = true;
+    tsMatrix_t candidate{};
+    if (!computeCalibrationMatrix(screenPts, touchPts, &candidate)) return false;
 
-        _display.fillScreen(RA8875_BLACK);
-        _display.textMode();
-        _display.textEnlarge(2);
-        _display.textSetCursor(170, 120);
-        _display.textColor(RA8875_GREEN, RA8875_BLACK);
-        _display.textWrite("Touch to test...");
-        _display.graphicsMode();
-        _display.textTransparent(RA8875_BLACK);
+    _display.fillScreen(RA8875_BLACK);
+    _display.textMode();
+    _display.textEnlarge(2);
+    _display.textSetCursor(170, 120);
+    _display.textColor(RA8875_GREEN, RA8875_BLACK);
+    _display.textWrite("Touch to test...");
+    _display.graphicsMode();
+    _display.textTransparent(RA8875_BLACK);
 
-        buttonDone.draw(false, true);
+    buttonDone.draw(false, true);
 
-        bool done = false;
-        while(!done) {
-            tsPoint_t screenPt;
+    bool done = false;
+    while (!done && displayReady()) {
+        tsPoint_t screenPt;
 
-            if (screenTouch(&screenPt, matrix)) {
-                done = buttonDone.hitTest(screenPt);
-                if (done) {
-                    buttonDone.draw(true, true);
-                }
-                else {
-                    _display.fillCircle(screenPt.x, screenPt.y, 16, RA8875_YELLOW);
-                }
+        if (screenTouch(&screenPt, &candidate)) {
+            done = buttonDone.hitTest(screenPt);
+            if (done) {
+                buttonDone.draw(true, true);
             }
-            systemUpdate();
+            else {
+                _display.fillCircle(screenPt.x, screenPt.y, 16, RA8875_YELLOW);
+            }
         }
+        systemUpdate();
     }
     _display.fillScreen(RA8875_BLACK);
-
-    return result;
+    if (!displayReady()) return false;
+    *matrix = candidate;
+    return true;
 }
 
 void TouchScreen::setTouchMatrix(tsMatrix_t* matrix) {

@@ -28,7 +28,7 @@ struct {
 	uint8_t whiteColor;
 } _pngData;
 
-void PNGDraw(PNGDRAW *pDraw) {
+int PNGDraw(PNGDRAW *pDraw) {
 	uint16_t pixels[pDraw->iWidth];
 
 	png.getLineAsRGB565(pDraw, pixels, PNG_RGB565_BIG_ENDIAN, 0xffffffff);
@@ -38,6 +38,7 @@ void PNGDraw(PNGDRAW *pDraw) {
 			_pngData.pngDest->drawPixel(_pngData.pngX+i, _pngData.pngY+pDraw->y, pixel8);
 		}
 	}
+	return 1;
 }
 
 void drawPNG(const unsigned char* data, uint32_t length, Adafruit_GFX* dest, int16_t x, int16_t y) {
@@ -51,7 +52,7 @@ void drawPNG(const unsigned char* data, uint32_t length, Adafruit_GFX* dest, int
 	}
 }
 
-void PNGDraw8(PNGDRAW *pDraw) {
+int PNGDraw8(PNGDRAW *pDraw) {
 	uint16_t pixels[pDraw->iWidth];
 	uint8_t pixels8[pDraw->iWidth];
 
@@ -59,10 +60,11 @@ void PNGDraw8(PNGDRAW *pDraw) {
 	for (uint16_t i = 0; i<pDraw->iWidth; i++) {
 		pixels8[i] = RGB16to8(pixels[i]);
 	}
-	_pngData.pngDest8->drawPixels8(pixels8, pDraw->iWidth, _pngData.pngX, _pngData.whiteColor+pDraw->y);
+	_pngData.pngDest8->drawPixels8(pixels8, pDraw->iWidth, _pngData.pngX, _pngData.pngY+pDraw->y);
+	return 1;
 }
 
-void PNGDraw8MidGray(PNGDRAW *pDraw) {
+int PNGDraw8MidGray(PNGDRAW *pDraw) {
 	uint16_t pixels[pDraw->iWidth];
 	uint8_t pixels8[pDraw->iWidth];
 
@@ -77,9 +79,10 @@ void PNGDraw8MidGray(PNGDRAW *pDraw) {
 		pixels8[i] = pixel8;
 	}
 	_pngData.pngDest8->drawPixels8(pixels8, pDraw->iWidth, _pngData.pngX, _pngData.pngY+pDraw->y);
+	return 1;
 }
 
-void PNGDraw8MidGray2(PNGDRAW *pDraw) {
+int PNGDraw8MidGray2(PNGDRAW *pDraw) {
 	uint16_t pixels[pDraw->iWidth];
 
 	png.getLineAsRGB565(pDraw, pixels, PNG_RGB565_BIG_ENDIAN, 0xffffffff);
@@ -111,6 +114,7 @@ void PNGDraw8MidGray2(PNGDRAW *pDraw) {
 	if (width) {
 		_pngData.pngDest8->drawFastHLine(_pngData.pngX+lastX, _pngData.pngY+pDraw->y, width, lastPixel);
 	}
+	return 1;
 }
 
 void drawPNG8(const unsigned char* data, uint32_t length, Adafruit_RA8875* dest, int16_t x, int16_t y, bool midGray) {
@@ -124,7 +128,7 @@ void drawPNG8(const unsigned char* data, uint32_t length, Adafruit_RA8875* dest,
 	}
 }
 
-void PNGDraw83(PNGDRAW *pDraw) {
+int PNGDraw83(PNGDRAW *pDraw) {
 	uint16_t pixels[pDraw->iWidth];
 
 	png.getLineAsRGB565(pDraw, pixels, PNG_RGB565_BIG_ENDIAN, 0xffffffff);
@@ -140,6 +144,7 @@ void PNGDraw83(PNGDRAW *pDraw) {
 			_pngData.pngDest->drawPixel(_pngData.pngX+i, _pngData.pngY+pDraw->y, pixel8);
 		}
 	}
+	return 1;
 }
 
 void drawPNG83(const unsigned char* data, uint32_t length, Adafruit_GFX* dest, int16_t x, int16_t y, uint8_t whiteColor, uint8_t blackColor, uint8_t midColor) {

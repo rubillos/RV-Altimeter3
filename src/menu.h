@@ -6,7 +6,6 @@
 #include "textManager.h"
 #include "tires.h"
 #include "packets.h"
-#include "tires.h"
 #include "gps.h"
 #include "prefs.h"
 
@@ -19,8 +18,7 @@ constexpr uint16_t RA8875_GRAY_LT = 0b1010010100010100;
 
 class Menu {
 	public:
-		void run(Button** currentMenu=NULL);
-		bool isAtTopLevel() { return _menuStackIndex == 0; };
+		void run(Button** currentMenu);
 		void goBack() { _goBack = true; };
 		void finish() { _finish = true; };
 		void redrawInAltLayer() { _redrawAlt = true; };
@@ -33,6 +31,6 @@ class Menu {
 		bool _goBack = false;
 		bool _finish = false;
 		bool _prefsDirty = false;
-	bool _redrawAlt = false;
-	elapsedMillis _prefsDirtyTime;
+		bool _redrawAlt = false;
+		elapsedMillis _prefsDirtyTime;
 };

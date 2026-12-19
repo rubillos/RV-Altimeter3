@@ -5,69 +5,75 @@
 #include <SparkFun_u-blox_GNSS_Arduino_Library.h>
 #include <RTClib.h>
 #include <ZoneCalc.h>
-#include "elapsedMillis.h"
 #include "RingBuff.h"
 
 constexpr uint16_t ringCount = 400;
-constexpr uint16_t accumulateCount = 1;
 
-// const char *fixNames[] = {"No Fix", "Dead Reckoning", "2D", "3D", "GNSS + Dead reckoning", "Time only" };
-
-typedef struct {
+struct GPSData {
 	bool haveFix;
 	bool haveHadFix;
-	int8_t zoneOffset;
+	bool haveAltitude;
+	bool haveSpeed;
+	bool haveTime;
+	bool simulated;
+	float zoneOffset;
 	uint8_t fixType;
 	float satellites;
 	float latitude;
 	float longitude;
-	float altitude;
+	float altitude = NAN;
 	float heading;
-	float speed;
+	float speed = NAN;
 	bool speedIsKPH;
 	float movingSeconds;
 	float stoppedSeconds;
 	DateTime utcTimeDate;
 	DateTime localTimeDate;
-} GPSData;
+	int16_t sunriseMinutes = -1;
+	int16_t sunsetMinutes = -1;
+};
 
 class GPS {
 	public:
-        void begin();
-        bool update();
+		void begin();
+		bool update();
 
 		void setPowerSaveMode(bool powerSave);
+		void setFakeGPS(bool fakeGPS);
+		bool fakeGPS() { return _fakeGPS; }
 
-		void didShake() { _stoppedSeconds = 0; };
-		uint32_t stoppedSeconds() { return _stoppedSeconds; };
-		uint32_t movingSeconds() { return _movingSeconds; };
+		void setKPHMode(bool kph);
+		bool isKPHMode() { return _kphMode; }
 
-		bool currentlyMoving() { return _movingSeconds > 0; };
+		RingBuff<int16_t> speedHistory{ringCount};
+		RingBuff<int16_t> altitudeHistory{ringCount};
 
-		void setFakeGPS(bool fakeGPS) { _fakeGPS = fakeGPS; };
-		bool fakeGPS() { return _fakeGPS; };
+	private:
+		void connect();
+		void acceptReport(const UBX_NAV_PVT_data_t& pvt);
+		void simulate(uint32_t elapsed);
+		void selectSource(bool simulated);
+		void updateClock(const DateTime& utc);
+		void recordMotion(float mph);
+		void loseFix();
 
-		void setKPHMode(bool kph) { _kphMode = kph; };
-		bool isKPHMode() { return _kphMode; };
+		SFE_UBLOX_GNSS _gps;
+		ZoneCalc _zoneCalc;
+		float _clockLatitude = 0;
+		float _clockLongitude = 0;
+		bool _online = false;
+		bool _autoPVT = false;
+		uint32_t _lastPoll = 0;
+		uint32_t _lastReport = 0;
+		uint32_t _lastEpoch = UINT32_MAX;
+		uint32_t _motionStart = 0;
+		bool _moving = false;
+		float _speedMPH = NAN;
 
-		RingBuff<int16_t>* speedHistory;
-		RingBuff<int16_t>* altitudeHistory;
-		uint16_t historyRate() { return 60 / accumulateCount; };
-
-    private:
-        SFE_UBLOX_GNSS _gps;
-        ZoneCalc _zoneCalc;
-
-		elapsedMillis _gpsDataTime;
-		elapsedSeconds _movingSeconds;
-		elapsedSeconds _stoppedSeconds;
-
-		RingBuff<int16_t>* _speedAccumulate;
-		RingBuff<int16_t>* _altitudeAccumulate;
-		uint16_t _accumulateIndex;
-
-		bool _fakeGPS;
-		bool _kphMode;
+		bool _kphMode = false;
+		bool _fakeGPS = false;
+		uint32_t _fakeStart = 0;
+		uint32_t _lastFake = 0;
 };
 
 extern GPSData _gpsData;

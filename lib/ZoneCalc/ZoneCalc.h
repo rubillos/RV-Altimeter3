@@ -20,14 +20,12 @@ typedef struct {
 } ZoneRec;
 
 class ZoneCalc {
-    public:
-		float zoneOffsetForGPSCoord(float lat, float lon, bool summer);
-		bool dateIsDST(uint16_t year, uint8_t month, uint8_t day, uint8_t hour, uint8_t minute, int16_t zoneOffset);
+    static constexpr time_t lastSpringChange = 1772964000; // 2026-03-08 10:00 UTC (02:00 PST)
 
-    private:
-		int orientation(FloatPt p, FloatPt q, FloatPt r);
-		bool doIntersect(FloatPt p1, FloatPt q1, FloatPt p2, FloatPt q2);
-		bool isInside(const FloatPt p, const FloatPt polygon[], int numPts);
+    public:
+        // Undated lookups use the latest rules. Pass GPS UTC for earlier readings.
+        float zoneOffsetForGPSCoord(float lat, float lon, bool summer, time_t utc = lastSpringChange);
+        Timezone timezoneForGPSCoord(float lat, float lon, time_t utc = lastSpringChange);
 };
 
 #endif

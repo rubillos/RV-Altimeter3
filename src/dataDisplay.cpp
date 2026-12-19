@@ -28,10 +28,9 @@ void DataDisplay::begin() {
 	_speedGraph = new DataGraph(0, topRowY+10, 400, graphHeight, RA8875_WHITE, speedColor, RA8875_BLUE, false);
 	_altitudeGraph = new DataGraph(399, topRowY+10, 401, graphHeight, RA8875_WHITE, RA8875_GRAY_DK, RA8875_BLUE, true);
 
-	_speedGraph->setRingBuff(_gps.speedHistory);
-	_altitudeGraph->setRingBuff(_gps.altitudeHistory);
+	_speedGraph->setRingBuff(&_gps.speedHistory);
+	_altitudeGraph->setRingBuff(&_gps.altitudeHistory);
 
-	_speedGraph->setScale(0, 80, 20);
 	_altitudeGraph->setAutoScale(true);
 
 	_altitudeGraph->setRampColors(10, upColor, 10, downColor);
@@ -72,6 +71,7 @@ uint16_t DataDisplay::getStringGlyphWidth(const GFXfont *f, String str) {
 }
 
 String DataDisplay::timeFromDayMinutes(double dayMinutes, bool includeSeconds) {
+	if (dayMinutes < 0) return "--";
 	uint16_t hours = dayMinutes / 60;
 	uint16_t minutes = ((uint32_t)dayMinutes) % 60;
 	uint16_t seconds = (dayMinutes - (uint32_t)dayMinutes) * 60.0;
@@ -105,6 +105,7 @@ String DataDisplay::timeFromDayMinutes(double dayMinutes, bool includeSeconds) {
 }
 
 String DataDisplay::suffixFromDayMinutes(double dayMinutes) {
+	if (dayMinutes < 0) return "";
 	uint16_t hours = dayMinutes / 60;
 	bool pm = hours >= 12 && hours <= 24;
 
@@ -278,12 +279,15 @@ void DataDisplay::switchToAltLayer() {
 	#endif
 }
 
-bool DataDisplay::showData(uint16_t* drawIndex, uint32_t time, GPSData* gpsData, uint32_t sunriseTime, uint32_t sunsetTime) {
+bool DataDisplay::showData(uint16_t* drawIndex, const GPSData* gpsData) {
 	constexpr int16_t xOffset = 60;
 	constexpr int16_t xGap = 40;
 	constexpr int16_t yOffset = 18;
 	constexpr int16_t yGap = 20;
 	static uint8_t colon = 1;
+	const int time = gpsData->haveTime ? gpsData->localTimeDate.hour() * 60 + gpsData->localTimeDate.minute() : -1;
+	const int sunriseTime = gpsData->haveTime ? gpsData->sunriseMinutes : -1;
+	const int sunsetTime = gpsData->haveTime ? gpsData->sunsetMinutes : -1;
 	uint16_t xStart, yStart;
 	String timeString;
 	int16_t direction;
@@ -313,14 +317,9 @@ bool DataDisplay::showData(uint16_t* drawIndex, uint32_t time, GPSData* gpsData,
 
 	uint8_t textColor = WHITE8;
 
-	if (*drawIndex == dataDrawSpeed || *drawIndex == dataDrawAltitude) {
-		if (!gpsData->haveFix) {
-			textColor = DARK_GRAY8;
-		}
-		else {
-			textColor = CYAN8;
-		}
-	}
+	if (*drawIndex == dataDrawSpeed) textColor = gpsData->haveSpeed ? CYAN8 : DARK_GRAY8;
+	if (*drawIndex == dataDrawAltitude) textColor = gpsData->haveAltitude ? CYAN8 : DARK_GRAY8;
+	if (*drawIndex == dataDrawHeading && !gpsData->haveFix) textColor = DARK_GRAY8;
 	_displayBuffer8.setTextColor(textColor);
 
 	bool useBuffer = *drawIndex>=dataDrawSpeed && *drawIndex<=dataDrawSunset;
@@ -339,7 +338,7 @@ bool DataDisplay::showData(uint16_t* drawIndex, uint32_t time, GPSData* gpsData,
 
 	switch (*drawIndex) {
 		case dataDrawSpeed: {
-				String speedStr = String(gpsData->speed, 1);
+				String speedStr = isfinite(gpsData->speed) ? String(gpsData->speed, 1) : String("--");
 				if (_drawGraphs) {
 					xStart += 80 - getStringGlyphWidth(textFont, speedStr) / 2;
 					_displayBuffer8.setOffset(xStart, yStart, -1);
@@ -347,12 +346,13 @@ bool DataDisplay::showData(uint16_t* drawIndex, uint32_t time, GPSData* gpsData,
 				String uph = (gpsData->speedIsKPH) ? String("kph") : String("mph");
 				showCell(_displayBuffer8, xStart, yStart, emptySpeedlyph, speedStr, 0, uph);
 				float maxSpeed = gpsData->speedIsKPH ? 120.0 : 75.0;
-				drawPolarLine(_displayBuffer8, xStart+32, yStart+44, -100.0+(gpsData->speed / maxSpeed) * 200.0, 14, 5, textColor);
+				if (isfinite(gpsData->speed)) {
+					drawPolarLine(_displayBuffer8, xStart+32, yStart+44, -100.0+(gpsData->speed / maxSpeed) * 200.0, 14, 5, textColor);
+				}
 
 				char satStr[10];
-				uint16_t ascender = ascenderForFont(satFont);
-
-				sprintf(satStr, "s:%d", (int)gpsData->satellites);
+				if (gpsData->simulated) strcpy(satStr, "SIM");
+				else snprintf(satStr, sizeof(satStr), "s:%d", (int)gpsData->satellites);
 
 				_displayBuffer8.setFont(satFont);
 				offsetCursor(_displayBuffer8, -getStringWidth(_displayBuffer8, satStr), -40);
@@ -360,7 +360,7 @@ bool DataDisplay::showData(uint16_t* drawIndex, uint32_t time, GPSData* gpsData,
 			}
 			break;
 		case dataDrawAltitude: {
-				String altStr = String((int)gpsData->altitude);
+				String altStr = isfinite(gpsData->altitude) ? String((int)gpsData->altitude) : String("--");
 				if (_drawGraphs) {
 					xStart += 130 - getStringGlyphWidth(textFont, altStr) / 2;
 					_displayBuffer8.setOffset(xStart, yStart, -1);
@@ -376,7 +376,7 @@ bool DataDisplay::showData(uint16_t* drawIndex, uint32_t time, GPSData* gpsData,
 			colon = (colon+1)%4;
 
 			showCell(_displayBuffer8, xStart, yStart, emptyTimeGlyph, timeString, -2, suffixFromDayMinutes(time));
-			drawTime(_displayBuffer8, xStart+32, yStart+36, time / 60, time % 60, textColor);
+			if (gpsData->haveTime) drawTime(_displayBuffer8, xStart+32, yStart+36, time / 60, time % 60, textColor);
 			break;
 		case dataDrawHeading:
 			direction = ((int16_t)((gpsData->heading+11.25) / 22.5)) % 16; 
@@ -390,6 +390,7 @@ bool DataDisplay::showData(uint16_t* drawIndex, uint32_t time, GPSData* gpsData,
 			showCell(_displayBuffer8, xStart, yStart, sunsetGlyph, timeFromDayMinutes(sunsetTime, false), -9, suffixFromDayMinutes(sunsetTime));
 			break;
 		case dataDrawSpeedGraph:
+			_speedGraph->setScale(0, gpsData->speedIsKPH ? 140 : 80, 20);
 			_speedGraph->draw();
 			break;
 		case dataDrawAltitudeGraph:

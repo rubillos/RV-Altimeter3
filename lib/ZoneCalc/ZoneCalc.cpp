@@ -1,104 +1,88 @@
 #include "ZoneCalc.h"
 
-// Timezone boundaries derived from:
-// // http://ontimezone.com
-
+// Seasonal boundaries derived from http://ontimezone.com
 #include "ZoneSummer.h"
 #include "ZoneWinter.h"
 
-int ZoneCalc::orientation(FloatPt p, FloatPt q, FloatPt r) {
-	float val = (q.lat - p.lat) * (r.lon - q.lon) -
-			(q.lon - p.lon) * (r.lat - q.lat);
-
-	if (val == 0) return 0; // colinear
-	return (val > 0)? 1: 2; // clock or counterclock wise
+namespace {
+bool isInside(FloatPt p, const FloatPt points[], int count) {
+    // Cast east. Include only the lower endpoint of each edge so a ray
+    // through a vertex counts once at a crossing and twice or zero at a turn.
+    // The mainland boundaries are open lines. Islands close explicitly.
+    bool inside = false;
+    for (int i = 1; i < count; ++i) {
+        const FloatPt& a = points[i - 1];
+        const FloatPt& b = points[i];
+        if ((a.lat > p.lat) == (b.lat > p.lat)) continue;
+        float crossing = a.lon + (p.lat - a.lat) * (b.lon - a.lon) / (b.lat - a.lat);
+        if (p.lon < crossing) inside = !inside;
+    }
+    return inside;
 }
 
-bool ZoneCalc::doIntersect(FloatPt p1, FloatPt q1, FloatPt p2, FloatPt q2) {
-	// Find the four orientations needed for general case
-	int o1 = orientation(p1, q1, p2);
-	int o2 = orientation(p1, q1, q2);
-	int o3 = orientation(p2, q2, p1);
-	int o4 = orientation(p2, q2, q1);
-
-	// General case
-	if (o1 != o2 && o3 != o4)
-		return true;
-    else
-        return false;
+bool inZone(FloatPt p, const ZoneRec& zone) {
+    return p.lat >= zone.latMin && p.lat <= zone.latMax &&
+           p.lon >= zone.lonMin && p.lon <= zone.lonMax &&
+           isInside(p, zone.pts, zone.numPts);
 }
 
-#define lonInf 1000000
+// The old summer map already distinguishes southeastern BC (Alberta time)
+// from the Pacific coast and northeastern BC. Use that map year-round on
+// the Canadian side of the border after the final spring change.
+// https://nrc.canada.ca/en/certifications-evaluations-standards/canadas-official-time/time-zones-daylight-saving-time
+// https://www2.gov.bc.ca/gov/content/governments/celebrating-british-columbia/daylight-saving-time
+bool westernCanada(FloatPt p) {
+    // Alaska shares these latitudes but still observes seasonal time.
+    if (p.lat < 48.225f || p.lon >= -90 || inZone(p, AlaskaSummer)) return false;
+    if (p.lat >= 60) return p.lon >= -141 && p.lon < -102; // Yukon and NWT
+    if (p.lat >= 49) {
+        // Keep Minnesota's Northwest Angle on US Central time.
+        return p.lat >= 49.4f || p.lon < -95.16f || p.lon > -94.8f;
+    }
 
-bool ZoneCalc::isInside(const FloatPt p, const FloatPt polygon[], int numPts) {
-	// Create a point for line segment from p to infinite
-	FloatPt extreme = {p.lat, lonInf};
-
-	// Count intersections of the above line with sides of polygon
-	int count = 0;
-	
-	for (int i=0; i<numPts-1; i++) {
-		// Check if the line segment from 'p' to 'extreme' intersects
-		// with the line segment from 'polygon[i]' to 'polygon[next]'
-		if (doIntersect(polygon[i], polygon[i+1], p, extreme)) {
-			count++;
-		}
-	}
-
-	// Return true if count is odd, false otherwise
-	return count&1;
+    // Southern Vancouver Island and the Gulf Islands extend below 49 N.
+    // Approximate the water boundary using the International Boundary
+    // Commission's 1921 Georgia, Haro and Juan de Fuca Straits turning points.
+    static constexpr FloatPt straits[] = {
+        {49.0000f, -123.3214f}, {48.8317f, -123.0076f}, {48.7675f, -123.0076f},
+        {48.6945f, -123.2670f}, {48.5492f, -123.2180f}, {48.4540f, -123.1590f},
+        {48.4233f, -123.1142f}, {48.2845f, -123.2475f}, {48.2250f, -123.5403f},
+        {48.2405f, -123.6782f}, {48.2972f, -124.0112f}, {48.4939f, -124.7263f},
+        {48.4939f, -126.0000f}, {49.0000f, -126.0000f}, {49.0000f, -123.3214f}
+    };
+    return p.lon <= -123 && p.lon >= -126 &&
+           isInside(p, straits, sizeof(straits) / sizeof(straits[0]));
+}
 }
 
-float ZoneCalc::zoneOffsetForGPSCoord(float lat, float lon, bool summer) {
-	const ZoneRec** zones = (summer) ? zonesSummer : zonesWinter;
-	int zoneCount = (summer) ? SummerZoneCount : WinterZoneCount;
-	FloatPt p = { lat, lon };
+float ZoneCalc::zoneOffsetForGPSCoord(float lat, float lon, bool summer, time_t utc) {
+    FloatPt p = {lat, lon};
+    if (!summer && westernCanada(p)) {
+        // Yukon already stopped falling back on 2020-11-01.
+        constexpr time_t yukonChange = 1604221200;
+        summer = utc >= lastSpringChange ||
+                 (utc >= yukonChange && lat >= 60 && inZone(p, PacificSummer));
+    }
+    const ZoneRec** zones = summer ? zonesSummer : zonesWinter;
+    int zoneCount = summer ? SummerZoneCount : WinterZoneCount;
+    for (int i = 0; i < zoneCount; ++i) {
+        if (inZone(p, *zones[i])) return zones[i]->zoneOffset;
+    }
 
-	for (int i=0; i<zoneCount; i++) {
-		const ZoneRec* zone = zones[i];
-
-        if (lat>=zone->latMin && lat<=zone->latMax && lon>=zone->lonMin && lon<=zone->lonMax) {
-            if (isInside(p, zone->pts, zone->numPts)) {
-                return zone->zoneOffset;
-            }
-        }
-	}
-
-	return 0;
+    // East of the Eastern boundary, after the Newfoundland half-hour zone.
+    // The winter map alone contains the Saint Pierre and Miquelon enclave.
+    if (summer && inZone(p, SaintPierreMiquelon)) return -2;
+    if (lat >= 43 && lat <= 60.5f && lon >= -69 && lon <= -51.5f) {
+        return summer ? -3 : -4; // Maritimes and most of Labrador
+    }
+    return 0;
 }
 
-TimeChangeRule usEDT = {"EDT", Second, Sun, Mar, 2, -4 * 60};
-TimeChangeRule usEST = {"EST", First, Sun, Nov, 2, -5 * 60};
-Timezone tzEastern(usEDT, usEST);
-
-TimeChangeRule usCDT = {"CDT", Second, Sun, Mar, 2, -5 * 60};
-TimeChangeRule usCST = {"CST", First, Sun, Nov, 2, -6 * 60};
-Timezone tzCentral(usCDT, usCST);
-
-TimeChangeRule usMDT = {"MDT", Second, Sun, Mar, 2, -6 * 60};
-TimeChangeRule usMST = {"MST", First, Sun, Nov, 2, -7 * 60};
-Timezone tzMountain(usMDT, usMST);
-
-TimeChangeRule usPDT = {"PDT", Second, Sun, Mar, 2, -7 * 60};
-TimeChangeRule usPST = {"PST", First, Sun, Nov, 2, -8 * 60};
-Timezone tzPacific(usPDT, usPST);
-
-TimeChangeRule usADT = {"ADT", Second, Sun, Mar, 2, -8 * 60};
-TimeChangeRule usAST = {"AST", First, Sun, Nov, 2, -9 * 60};
-Timezone tzAlaska(usADT, usAST);
-
-Timezone* timezoneForOffset(int16_t zoneOffset) {
-    if (zoneOffset == -9) { return &tzAlaska; }
-    else if (zoneOffset == -8) { return &tzPacific; }
-    else if (zoneOffset == -7) { return &tzMountain; }
-    else if (zoneOffset == -6) { return &tzCentral; }
-    else return &tzEastern;
+Timezone ZoneCalc::timezoneForGPSCoord(float lat, float lon, time_t utc) {
+    int daylight = zoneOffsetForGPSCoord(lat, lon, true, utc) * 60;
+    int standard = zoneOffsetForGPSCoord(lat, lon, false, utc) * 60;
+    TimeChangeRule winter("STD", First, Sun, Nov, 2, standard);
+    if (standard == daylight) return Timezone(winter);
+    TimeChangeRule summer("DST", Second, Sun, Mar, 2, daylight);
+    return Timezone(summer, winter);
 }
-
-bool ZoneCalc::dateIsDST(uint16_t year, uint8_t month, uint8_t day, uint8_t hour, uint8_t minute, int16_t zoneOffset) {
-    Timezone* timezone = timezoneForOffset(zoneOffset);
-    TimeElements timeParts = { 0, minute, hour, 0, day, month, (uint8_t)(year - 1970) };
-
-    return timezone->utcIsDST(makeTime(timeParts));
-}
-

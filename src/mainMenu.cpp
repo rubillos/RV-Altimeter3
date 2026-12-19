@@ -18,137 +18,133 @@ ButtonScheme headerScheme = { RA8875_WHITE, RA8875_BLUE, RA8875_BLUE, 4, 3 };
 Button buttonBack(0, lowerRowV, -30, 58, "Back", backScheme);
 Button buttonDone(buttonRightSide, lowerRowV, -20, 58, "Done", backScheme);
 
-void buttonRepeat(Menu* menu, Button* button) {
-	_touchScreen.allowNextRepeat();;
+void buttonRepeat(Menu* menu) {
+	_touchScreen.allowNextRepeat();
 	menu->prefsDirty();
-	delay(buttonFlashTime);
 }
 
-bool minPressurePlus(Menu* menu, Button* button) {
+bool minPressurePlus(Menu* menu, Button*) {
 	_prefData.alarmPressureMin = min(min(MAX_PRESSURE, _prefData.alarmPressureMax-10.0), _prefData.alarmPressureMin + 1.0);
-	buttonRepeat(menu, button);
+	buttonRepeat(menu);
 	return false;
 }
 
-bool minPressureMinus(Menu* menu, Button* button) {
+bool minPressureMinus(Menu* menu, Button*) {
 	_prefData.alarmPressureMin = _max(MIN_PRESSURE, _prefData.alarmPressureMin - 1.0);
-	buttonRepeat(menu, button);
+	buttonRepeat(menu);
 	return false;
 }
 
-bool maxPressurePlus(Menu* menu, Button* button) {
+bool maxPressurePlus(Menu* menu, Button*) {
 	_prefData.alarmPressureMax = min(MAX_PRESSURE, _prefData.alarmPressureMax + 1.0);
-	buttonRepeat(menu, button);
+	buttonRepeat(menu);
 	return false;
 }
 
-bool maxPressureMinus(Menu* menu, Button* button) {
+bool maxPressureMinus(Menu* menu, Button*) {
 	_prefData.alarmPressureMax = max(max(MIN_PRESSURE, _prefData.alarmPressureMin+10.0), _prefData.alarmPressureMax - 1.0);
-	buttonRepeat(menu, button);
+	buttonRepeat(menu);
 	return false;
 }
 
-bool maxTemperaturePlus(Menu* menu, Button* button) {
+bool maxTemperaturePlus(Menu* menu, Button*) {
 	_prefData.alarmTempMax = min(MAX_TEMPERATURE, _prefData.alarmTempMax + 1.0);
-	buttonRepeat(menu, button);
+	buttonRepeat(menu);
 	return false;
 }
 
-bool maxTemperatureMinus(Menu* menu, Button* button) {
+bool maxTemperatureMinus(Menu* menu, Button*) {
 	_prefData.alarmTempMax = max(MIN_TEMPERATURE, _prefData.alarmTempMax - 1.0);
-	buttonRepeat(menu, button);
+	buttonRepeat(menu);
 	return false;
 }
 
-bool doScreenCalibrate(Menu* menu, Button* button) {
-	delay(buttonFlashTime);
+bool doScreenCalibrate(Menu*, Button*) {
 	doCalibrate();
 	return true;
 }
 
-bool toggleMute(Menu* menu, SlashButton* button) {
-	delay(buttonFlashTime);
+bool toggleMute(Menu* menu, Button* sender) {
+	auto button = static_cast<SlashButton*>(sender);
 	_beeper.setMute(!_beeper.muted());
 	button->setState(!_beeper.muted());
 	menu->prefsDirty();
 	return false;
 }
 
-bool toggleFakeGPS(Menu* menu, SlashButton* button) {
-	delay(buttonFlashTime);
+bool toggleFakeGPS(Menu* menu, Button* sender) {
+	auto button = static_cast<SlashButton*>(sender);
 	_gps.setFakeGPS(!_gps.fakeGPS());
 	button->setState(_gps.fakeGPS());
 	menu->prefsDirty();
 	return false;
 }
 
-bool setMPHMode(Menu* menu, SlashButton* button) {
-	delay(buttonFlashTime);
+bool setMPHMode(Menu* menu, Button* sender) {
+	auto button = static_cast<SlashButton*>(sender);
 	button->setState(true);
 	button->altButton->setState(false);
 	_gps.setKPHMode(false);
 	menu->prefsDirty();
-	return false;
+	menu->redrawInAltLayer();
+	return true;
 }
 
-bool setKPHMode(Menu* menu, SlashButton* button) {
-	delay(buttonFlashTime);
+bool setKPHMode(Menu* menu, Button* sender) {
+	auto button = static_cast<SlashButton*>(sender);
 	button->setState(true);
 	button->altButton->setState(false);
 	_gps.setKPHMode(true);
 	menu->prefsDirty();
-	return false;
+	menu->redrawInAltLayer();
+	return true;
 }
 
-bool toggleFakeSatellites(Menu* menu, SlashButton* button) {
-	delay(buttonFlashTime);
+bool toggleFakeSensors(Menu*, Button* sender) {
+	auto button = static_cast<SlashButton*>(sender);
 	_packetMonitor.setFakePackets(!_packetMonitor.fakePackets());
+	if (!_packetMonitor.fakePackets()) _tireHandler.clearSimulated();
 	button->setState(_packetMonitor.fakePackets());
-	menu->prefsDirty();
 	return false;
 }
 
-bool toggleDimScreen(Menu* menu, SlashButton* button) {
-	delay(buttonFlashTime);
+bool toggleDimScreen(Menu* menu, Button* sender) {
+	auto button = static_cast<SlashButton*>(sender);
 	setScreenCanDim(!screenCanDim());
 	button->setState(screenCanDim());
 	menu->prefsDirty();
 	return false;
 }
 
-bool menuBack(Menu* menu, Button* button) {
+bool menuBack(Menu* menu, Button*) {
 	menu->goBack();
-	delay(buttonFlashTime);
-	if (!menu->isAtTopLevel()){
-		delay(buttonFlashTime);
-	}
 	return true;
 }
 
 //-------------------------------------------------------
-bool doPairSensor(Menu* menu, SensorButton* button) {
-	delay(buttonFlashTime);
+bool doPairSensor(Menu* menu, Button* sender) {
+	auto button = static_cast<SensorButton*>(sender);
 	runPairMenu(button->sensorIndex());
 	return true;
 }
 
 //-------------------------------------------------------
-bool doLogPrevious(Menu* menu, LogButton* button) {
-	delay(buttonFlashTime);
+bool doLogPrevious(Menu* menu, Button* sender) {
+	auto button = static_cast<LogButton*>(sender);
 	button->_logView->previousPage();
 	menu->redrawInAltLayer();
 	return false;
 }
 
-bool doLogNext(Menu* menu, LogButton* button) {
-	delay(buttonFlashTime);
+bool doLogNext(Menu* menu, Button* sender) {
+	auto button = static_cast<LogButton*>(sender);
 	button->_logView->nextPage();
 	menu->redrawInAltLayer();
 	return false;
 }
 
-bool doLogFirst(Menu* menu, LogButton* button) {
-	delay(buttonFlashTime);
+bool doLogFirst(Menu* menu, Button* sender) {
+	auto button = static_cast<LogButton*>(sender);
 	button->_logView->firstPage();
 	menu->redrawInAltLayer();
 	return false;
@@ -163,9 +159,9 @@ LogView::LogView(int16_t x, int16_t y, int16_t w, int16_t h, String title, Butto
 	_previous->_logView = this;
 	_next->_logView = this;
 
-	_pageNum->touchFunc = (bool(*)(void*, void*))&doLogFirst;
-	_previous->touchFunc = (bool(*)(void*, void*))&doLogPrevious;
-	_next->touchFunc = (bool(*)(void*, void*))&doLogNext;
+	_pageNum->touchFunc = doLogFirst;
+	_previous->touchFunc = doLogPrevious;
+	_next->touchFunc = doLogNext;
 
 	updatePageLabel();
 };
@@ -222,7 +218,8 @@ void LogView::draw(bool pressed, bool forceBackground) {
 
 	_textManager.setSpaceNarrowing(false);
 
-	uint16_t count = _packetMonitor.packetLog()->length();
+	PacketBuff* buffer = _packetMonitor.packetLog();
+	uint16_t count = buffer ? buffer->length() : 0;
 
 	constexpr const char* headings[] = { "Tire", "ID  ", "", "Press", "Temp", "!!", "Signal", "Age" };
 
@@ -230,7 +227,6 @@ void LogView::draw(bool pressed, bool forceBackground) {
 		_textManager.drawString(headings[i], _rect.x + tabOffset(logColumns[i], _scheme.sizeX, headings[i]), _rect.y, _scheme.sizeX, _scheme.sizeY, RA8875_GREEN);
 	}
 
-	PacketBuff* buffer = _packetMonitor.packetLog();
 	int16_t firstLine = _pageNumber * logLines;
 	int16_t lastLine = min((uint32_t)(firstLine+logLines), (uint32_t)count);
 	uint16_t lineHeight = logLineHeight * _scheme.sizeY;
@@ -252,7 +248,7 @@ void LogView::draw(bool pressed, bool forceBackground) {
 }
 
 void LogView::drawPacket(TPMSPacket& packet, uint16_t y) {
-	char lineBuff[51];
+	char lineBuff[51]{};
 
 	_display.fillRect(0, y, _display.width(), 15, _scheme.backColor);
 
@@ -272,7 +268,7 @@ void LogView::drawPacket(TPMSPacket& packet, uint16_t y) {
 		uint16_t sizeX = _scheme.sizeX;
 		uint16_t sizeY = _scheme.sizeY;
 		uint32_t color = _scheme.textColor;
-		uint16_t otherColors[4];
+		uint16_t otherColors[4]{};
 
 		_textManager.setSpaceNarrowing(false);
 
@@ -287,8 +283,12 @@ void LogView::drawPacket(TPMSPacket& packet, uint16_t y) {
 				}
 				else if (packet.pressure == radioResetValue) {
 					uint32_t seconds = packet.timeSincePacket / 1000;
-					snprintf(lineBuff, sizeof(lineBuff), "*** Packet Radio Reset: last=%ds ***", seconds);
+					snprintf(lineBuff, sizeof(lineBuff), "*** Packet Radio Reset: last=%lus ***", (unsigned long)seconds);
 					color = RA8875_ORANGE;
+				}
+				else if (packet.simulated) {
+					snprintf(lineBuff, sizeof(lineBuff), "SIM");
+					color = RA8875_YELLOW;
 				}
 				else {
 					int16_t index = _tireHandler.indexOfSensor(packet.id);
@@ -303,7 +303,7 @@ void LogView::drawPacket(TPMSPacket& packet, uint16_t y) {
 				}
 				break;
 			case 1: // ID
-				snprintf(lineBuff, sizeof(lineBuff), "%06X", packet.id);
+				snprintf(lineBuff, sizeof(lineBuff), "%06lX", (unsigned long)packet.id);
 				break;
 			case 2: // Duplicate count
 				if (packet.duplicateCount > 1) {
@@ -345,9 +345,10 @@ void LogView::drawPacket(TPMSPacket& packet, uint16_t y) {
 
 uint8_t LogView::refresh() {
 	bool result = false;
-	uint32_t newHash = _packetMonitor.packetLog()->hash();
+	PacketBuff* buffer = _packetMonitor.packetLog();
+	uint32_t newHash = buffer ? buffer->hash() : 0;
 	if (_drawTime>1000 || _bufferHash != newHash) {
-		updatePageLabel(); 
+		updatePageLabel();
 		_bufferHash = newHash;
 		result = true;
 	}
@@ -355,11 +356,36 @@ uint8_t LogView::refresh() {
 };
 
 void menuInit() {
-	buttonBack.touchFunc = (bool(*)(void*, void*))&menuBack;
-	buttonDone.touchFunc = (bool(*)(void*, void*))&menuBack;
+	buttonBack.touchFunc = menuBack;
+	buttonDone.touchFunc = menuBack;
 }
 
+class GPSSpeedLabel : public Label {
+public:
+	using Label::Label;
+
+	String title() override {
+		if (!_gpsData.haveFix) return _gpsData.haveHadFix ? "GPS fix lost" : "Acquiring GPS";
+		if (!_gpsData.haveSpeed) return "Speed unavailable";
+
+		char text[50];
+		snprintf(text, sizeof(text), "%sSpeed=%.1f %s, Heading=%.1f",
+			_gpsData.simulated ? "SIM " : "", _gpsData.speed,
+			_gpsData.speedIsKPH ? "kph" : "mph", _gpsData.heading);
+		return text;
+	}
+
+	uint8_t refresh() override {
+		String current = title();
+		if (current == _title) return buttonRefreshNone;
+		_title = current;
+		return buttonRefreshRedraw;
+	}
+};
+
 void runMainMenu() {
+	// These controls stay alive during nested dialogs, GPS retries and radio
+	// processing. Reuse their storage instead of reserving 5 KB on the loop stack.
 	Menu menu;
 	ButtonScheme mainButtonScheme = { RA8875_WHITE, RA8875_GRAY_DK, RA8875_GRAY_LT, 3, 2 };
 	ButtonScheme limitsLabelScheme = { RA8875_WHITE, RA8875_BLACK, RA8875_BLACK, 2, 2, buttonAlignRight };
@@ -379,28 +405,27 @@ void runMainMenu() {
 	constexpr uint16_t gapS = buttonVPriorSame;
 	constexpr uint16_t gap0 = buttonVPriorBelow;
 	constexpr uint16_t gap4 = buttonVPriorBelow | 4;
-	constexpr uint16_t gap6 = buttonVPriorBelow | 6;
 	constexpr uint16_t gap8 = buttonVPriorBelow | 8;
 
 	//-------------------------------------
-	Header headerSetAlarms(0,  0, 800, 60, "Set Tire Alarms", headerScheme);
+	static Header headerSetAlarms(0,  0, 800, 60, "Set Tire Alarms", headerScheme);
 
-	Label labelMinPressure(0,  120, 400, 50, "Minimum Pressure:", limitsLabelScheme);
-	Button buttonMinPressureMinus(440,  gapS, 50, 50, "-", minusButtonScheme);
-	FloatLabel valueMinPressure(500,  gapS, 170, 50, "%0.0fpsi", limitsValueScheme);
-	Button buttonMinPressurePlus(680,  gapS, 50, 50, "+", plusButtonScheme);
+	static Label labelMinPressure(0,  120, 400, 50, "Minimum Pressure:", limitsLabelScheme);
+	static Button buttonMinPressureMinus(440,  gapS, 50, 50, "-", minusButtonScheme);
+	static FloatLabel valueMinPressure(500,  gapS, 170, 50, "%0.0fpsi", limitsValueScheme);
+	static Button buttonMinPressurePlus(680,  gapS, 50, 50, "+", plusButtonScheme);
 
-	Label labelMaxPressure(0,  200, 400, 50, "Maximum Pressure:", limitsLabelScheme);
-	Button buttonMaxPressureMinus(440,  gapS, 50, 50, "-", minusButtonScheme);
-	FloatLabel valueMaxPressure(500,  gapS, 170, 50, "%0.0fpsi", limitsValueScheme);
-	Button buttonMaxPressurePlus(680,  gapS, 50, 50, "+", plusButtonScheme);
+	static Label labelMaxPressure(0,  200, 400, 50, "Maximum Pressure:", limitsLabelScheme);
+	static Button buttonMaxPressureMinus(440,  gapS, 50, 50, "-", minusButtonScheme);
+	static FloatLabel valueMaxPressure(500,  gapS, 170, 50, "%0.0fpsi", limitsValueScheme);
+	static Button buttonMaxPressurePlus(680,  gapS, 50, 50, "+", plusButtonScheme);
 
-	Label labelMaxTemperature(0,  280, 400, 50, "Maximum Temperature:", limitsLabelScheme);
-	Button buttonMaxTemperatureMinus(440,  gapS, 50, 50, "-", minusButtonScheme);
-	FloatLabel valueMaxTemperature(500,  gapS, 170, 50, "%0.0f\xBA", limitsValueScheme);
-	Button buttonMaxTemperaturePlus(680,  gapS, 50, 50, "+", plusButtonScheme);
+	static Label labelMaxTemperature(0,  280, 400, 50, "Maximum Temperature:", limitsLabelScheme);
+	static Button buttonMaxTemperatureMinus(440,  gapS, 50, 50, "-", minusButtonScheme);
+	static FloatLabel valueMaxTemperature(500,  gapS, 170, 50, "%0.0f\xBA", limitsValueScheme);
+	static Button buttonMaxTemperaturePlus(680,  gapS, 50, 50, "+", plusButtonScheme);
 
-	Button* setAlarmsMenu[] = { &headerSetAlarms, &buttonBack,
+	static Button* setAlarmsMenu[] = { &headerSetAlarms, &buttonBack,
 										&labelMinPressure, &buttonMinPressureMinus, &valueMinPressure, &buttonMinPressurePlus,
 										&labelMaxPressure, &buttonMaxPressureMinus, &valueMaxPressure, &buttonMaxPressurePlus,
 										&labelMaxTemperature, &buttonMaxTemperatureMinus, &valueMaxTemperature, &buttonMaxTemperaturePlus,
@@ -413,32 +438,32 @@ void runMainMenu() {
 	constexpr uint16_t sensLabelWidth = 300;
 	constexpr uint16_t sensButtonWidth = 500;
 
-	Header headerEditSensors(0,  0, 800, 60, "Tap Sensor to Pair", headerScheme);
-	TireLabel sensorLabel0(0, sensTop, sensLabelWidth, sensOffset, "0:", sensorLabelScheme, sensInset);
-	SensorButton sensor0(sensLabelWidth, gapS, sensButtonWidth, sensOffset, "0", sensorIDScheme, sensInset, &sensorLabel0);
-	TireLabel sensorLabel1(0, gap0, sensLabelWidth, sensOffset, "1:", sensorLabelScheme, sensInset);
-	SensorButton sensor1(sensLabelWidth, gapS, sensButtonWidth, sensOffset, "1", sensorIDScheme, sensInset, &sensorLabel1);
-	TireLabel sensorLabel2(0, gap0, sensLabelWidth, sensOffset, "2:", sensorLabelScheme, sensInset);
-	SensorButton sensor2(sensLabelWidth, gapS, sensButtonWidth, sensOffset, "2", sensorIDScheme, sensInset, &sensorLabel2);
-	TireLabel sensorLabel3(0, gap0, sensLabelWidth, sensOffset, "3:", sensorLabelScheme, sensInset);
-	SensorButton sensor3(sensLabelWidth, gapS, sensButtonWidth, sensOffset, "3", sensorIDScheme, sensInset, &sensorLabel3);
-	TireLabel sensorLabel4(0, gap0, sensLabelWidth, sensOffset, "4:", sensorLabelScheme, sensInset);
-	SensorButton sensor4(sensLabelWidth, gapS, sensButtonWidth, sensOffset, "4", sensorIDScheme, sensInset, &sensorLabel4);
-	TireLabel sensorLabel5(0, gap0, sensLabelWidth, sensOffset, "5:", sensorLabelScheme, sensInset);
-	SensorButton sensor5(sensLabelWidth, gapS, sensButtonWidth, sensOffset, "5", sensorIDScheme, sensInset, &sensorLabel5);
+	static Header headerEditSensors(0,  0, 800, 60, "Tap Sensor to Pair", headerScheme);
+	static TireLabel sensorLabel0(0, sensTop, sensLabelWidth, sensOffset, "0:", sensorLabelScheme, sensInset);
+	static SensorButton sensor0(sensLabelWidth, gapS, sensButtonWidth, sensOffset, "0", sensorIDScheme, sensInset, &sensorLabel0);
+	static TireLabel sensorLabel1(0, gap0, sensLabelWidth, sensOffset, "1:", sensorLabelScheme, sensInset);
+	static SensorButton sensor1(sensLabelWidth, gapS, sensButtonWidth, sensOffset, "1", sensorIDScheme, sensInset, &sensorLabel1);
+	static TireLabel sensorLabel2(0, gap0, sensLabelWidth, sensOffset, "2:", sensorLabelScheme, sensInset);
+	static SensorButton sensor2(sensLabelWidth, gapS, sensButtonWidth, sensOffset, "2", sensorIDScheme, sensInset, &sensorLabel2);
+	static TireLabel sensorLabel3(0, gap0, sensLabelWidth, sensOffset, "3:", sensorLabelScheme, sensInset);
+	static SensorButton sensor3(sensLabelWidth, gapS, sensButtonWidth, sensOffset, "3", sensorIDScheme, sensInset, &sensorLabel3);
+	static TireLabel sensorLabel4(0, gap0, sensLabelWidth, sensOffset, "4:", sensorLabelScheme, sensInset);
+	static SensorButton sensor4(sensLabelWidth, gapS, sensButtonWidth, sensOffset, "4", sensorIDScheme, sensInset, &sensorLabel4);
+	static TireLabel sensorLabel5(0, gap0, sensLabelWidth, sensOffset, "5:", sensorLabelScheme, sensInset);
+	static SensorButton sensor5(sensLabelWidth, gapS, sensButtonWidth, sensOffset, "5", sensorIDScheme, sensInset, &sensorLabel5);
 
-	Button* editSensorsMenu[] = { &headerEditSensors, &buttonBack, 
+	static Button* editSensorsMenu[] = { &headerEditSensors, &buttonBack,
 										&sensorLabel0, &sensor0, &sensorLabel1, &sensor1, &sensorLabel2, &sensor2, &sensorLabel3, &sensor3,
 										&sensorLabel4, &sensor4, &sensorLabel5, &sensor5,
 										NULL };
 
 	//-------------------------------------
-	Header headerPacketMonitor(0,  0, 800, 60, "Sensor Log", headerScheme);
-	LogButton logPrevious(430, lowerRowV, 60, 58, "\x1E", logButtonScheme);
-	LogButton logPageLabel(500, lowerRowV, 180, 58, "Page %d of %d", logLabelScheme);
-	LogButton logNext(690, lowerRowV, 60, 58, "\x1F", logButtonScheme);
-	LogView logView(0, 72, 800, 333, "LogView", logScheme, &logPageLabel, &logPrevious, &logNext);
-	Button* packetMonitorMenu[] = { &headerPacketMonitor, &buttonBack, &logView, &logPrevious, &logPageLabel, &logNext, NULL };
+	static Header headerPacketMonitor(0,  0, 800, 60, "Sensor Log", headerScheme);
+	static LogButton logPrevious(430, lowerRowV, 60, 58, "\x1E", logButtonScheme);
+	static LogButton logPageLabel(500, lowerRowV, 180, 58, "Page %d of %d", logLabelScheme);
+	static LogButton logNext(690, lowerRowV, 60, 58, "\x1F", logButtonScheme);
+	static LogView logView(0, 72, 800, 333, "LogView", logScheme, &logPageLabel, &logPrevious, &logNext);
+	static Button* packetMonitorMenu[] = { &headerPacketMonitor, &buttonBack, &logView, &logPrevious, &logPageLabel, &logNext, NULL };
 
 	//-------------------------------------
 	constexpr uint16_t mb_y = 82;
@@ -447,104 +472,102 @@ void runMainMenu() {
 	constexpr uint16_t mb_gap = buttonVPriorBelow | 17;
 	constexpr uint16_t mb_gap2 = buttonVPriorBelow | 38;
 
-	Header headerSystemInfo(0,  0, 800, 60, "System Info", headerScheme);
-	Button buttonCalibrate(buttonHCenter, mb_gap, mb_w, mb_h, "Calibrate Screen", mainButtonScheme);
-	Button buttonGPSInfo(buttonHCenter,  mb_y, mb_w, mb_h, "GPS Status", mainButtonScheme);
-	Button buttonFontInfo(buttonHCenter, mb_gap, mb_w, mb_h, "Font Test", mainButtonScheme);
-	SlashButton buttonDimScreen(150, mb_gap2, 233, mb_h, "Dim Screen", fakeButtonScheme);
-	SlashButton buttonMPHMode(418, buttonVPriorSame, 117, mb_h, "MPH", fakeButtonScheme);
-	SlashButton buttonKPHMode(418+115, buttonVPriorSame, 117, mb_h, "KPH", fakeButtonScheme);
-	SlashButton buttonFakeGPS(150, mb_gap, 233, mb_h, "Fake GPS", fakeButtonScheme);
-	SlashButton buttonFakePackets(419, buttonVPriorSame, 231, mb_h, "Fake Sensors", fakeButtonScheme);
-	VoltageLabel systemVoltage(100, lowerRowV, 600, 58, "    Voltage=%0.2f    ", systemTextScheme);
-	Button* systemInfoMenu[] = { &headerSystemInfo, &buttonBack, &buttonGPSInfo, &buttonFontInfo, 
+	static Header headerSystemInfo(0,  0, 800, 60, "System Info", headerScheme);
+	static Button buttonCalibrate(buttonHCenter, mb_gap, mb_w, mb_h, "Calibrate Screen", mainButtonScheme);
+	static Button buttonGPSInfo(buttonHCenter,  mb_y, mb_w, mb_h, "GPS Status", mainButtonScheme);
+	static Button buttonFontInfo(buttonHCenter, mb_gap, mb_w, mb_h, "Font Test", mainButtonScheme);
+	static SlashButton buttonDimScreen(150, mb_gap2, 233, mb_h, "Dim Screen", fakeButtonScheme);
+	static SlashButton buttonMPHMode(418, buttonVPriorSame, 117, mb_h, "MPH", fakeButtonScheme);
+	static SlashButton buttonKPHMode(418+115, buttonVPriorSame, 117, mb_h, "KPH", fakeButtonScheme);
+	static SlashButton buttonFakeGPS(150, mb_gap, 233, mb_h, "Fake GPS", fakeButtonScheme);
+	static SlashButton buttonFakePackets(419, buttonVPriorSame, 231, mb_h, "Fake Sensors", fakeButtonScheme);
+	static VoltageLabel systemVoltage(100, lowerRowV, 600, 58, "    Voltage=%0.2f    ", systemTextScheme);
+	static Button* systemInfoMenu[] = { &headerSystemInfo, &buttonBack, &buttonGPSInfo, &buttonFontInfo,
 						&buttonDimScreen, &buttonMPHMode, &buttonKPHMode, &buttonFakeGPS, &buttonFakePackets, &systemVoltage, NULL };
 
 	//-------------------------------------
-	Header headerFontStatus(0,  0, 800, 60, "Font Test", headerScheme);
-	Label labelTest1(0,  70, 800, 32, "zabcdefghijklmnopqrstuvwxyza", infoTextScheme);
-	Label labelTest2(0,  gap4, 800, 32, "ZABCDEFGHIJKLMNOPQRSTUVWXYZA", infoTextScheme);
-	Label labelTest3(0,  gap4, 800, 32, "Z01234567890___A", infoTextScheme);
-	Label labelTest4(0,  gap4, 800, 32, "Z!@#$%^&*-=_+:;'\",./<>?(){}[]\\|A", infoTextScheme);
-	Label labelTest5(0,  gap4, 800, 32, "Z!B@C#D$E%F&G*H-I/J<K>L(M)N{O}P[Q]/R_S-W?X", infoTextScheme);
-	Label labelTest6(0,  gap4, 800, 32, "Z0.1,2:3;4'5(6)7[8]9\"0A", infoTextScheme);
-	Label labelTest7(0,  gap4, 800, 32, "Arirlltfifl0717FAFrFlvltFaFeFuFiForlTw", infoTextScheme);
-	Label labelTest8(0,  gap4, 800, 32, "ZABCDEFGHIJKLMNOPQRSTUVWXYZ01234567890A", infoTextNarrowScheme);
-	Label labelTest9(0,  gap4, 800, 32, "zabcdefghijklmnopqrstuvwxyza!@#$%^&*-=_+:;'\",./<>?(){}[]\\|", infoTextNarrowScheme);
-	Button* fontInfoMenu[] = { &headerFontStatus, &buttonBack, 
+	static Header headerFontStatus(0,  0, 800, 60, "Font Test", headerScheme);
+	static Label labelTest1(0,  70, 800, 32, "zabcdefghijklmnopqrstuvwxyza", infoTextScheme);
+	static Label labelTest2(0,  gap4, 800, 32, "ZABCDEFGHIJKLMNOPQRSTUVWXYZA", infoTextScheme);
+	static Label labelTest3(0,  gap4, 800, 32, "Z01234567890___A", infoTextScheme);
+	static Label labelTest4(0,  gap4, 800, 32, "Z!@#$%^&*-=_+:;'\",./<>?(){}[]\\|A", infoTextScheme);
+	static Label labelTest5(0,  gap4, 800, 32, "Z!B@C#D$E%F&G*H-I/J<K>L(M)N{O}P[Q]/R_S-W?X", infoTextScheme);
+	static Label labelTest6(0,  gap4, 800, 32, "Z0.1,2:3;4'5(6)7[8]9\"0A", infoTextScheme);
+	static Label labelTest7(0,  gap4, 800, 32, "Arirlltfifl0717FAFrFlvltFaFeFuFiForlTw", infoTextScheme);
+	static Label labelTest8(0,  gap4, 800, 32, "ZABCDEFGHIJKLMNOPQRSTUVWXYZ01234567890A", infoTextNarrowScheme);
+	static Label labelTest9(0,  gap4, 800, 32, "zabcdefghijklmnopqrstuvwxyza!@#$%^&*-=_+:;'\",./<>?(){}[]\\|", infoTextNarrowScheme);
+	static Button* fontInfoMenu[] = { &headerFontStatus, &buttonBack,
 								&labelTest1, &labelTest2, &labelTest3, &labelTest4, &labelTest5, &labelTest6, &labelTest7, &labelTest8, &labelTest9, NULL };
 
 	//-------------------------------------
-	Header headerGPSStatus(0,  0, 800, 60, "GPS Status", headerScheme);
-	FloatLabel gpsCoordinate(0, 80, 800, 32, "Lat=%0.5f, Lon=%0.5f", infoTextScheme);
-	FloatLabel gpsSatellites(0, gap8, 800, 32, "Satellites=%0.0f", infoTextScheme);
-	FloatLabel gpsSpeed(0, gap8, 800, 32, "Speed=%0.1f, Heading=%0.1f", infoTextScheme);
-	FloatLabel gpsMotion(0, gap8, 800, 32, "Moving=%0.0fs, Stopped=%0.0fs", infoTextScheme);
-	FloatLabel packetResetCount(0, gap8, 800, 32, "Packet radio reset count=%0.0f", infoTextScheme);
-	Button* gpsInfoMenu[] = { &headerGPSStatus, &buttonBack, &gpsCoordinate, &gpsSatellites, &gpsSpeed, &gpsMotion, &packetResetCount, NULL };
+	static Header headerGPSStatus(0,  0, 800, 60, "GPS Status", headerScheme);
+	static FloatLabel gpsCoordinate(0, 80, 800, 32, "Lat=%0.5f, Lon=%0.5f", infoTextScheme);
+	static FloatLabel gpsSatellites(0, gap8, 800, 32, "Satellites=%0.0f", infoTextScheme);
+	static GPSSpeedLabel gpsSpeed(0, gap8, 800, 32, "", infoTextScheme);
+	static FloatLabel gpsMotion(0, gap8, 800, 32, "Moving=%0.0fs, Stopped=%0.0fs", infoTextScheme);
+	static FloatLabel packetResetCount(0, gap8, 800, 32, "Packet radio reset count=%0.0f", infoTextScheme);
+	static Button* gpsInfoMenu[] = { &headerGPSStatus, &buttonBack, &gpsCoordinate, &gpsSatellites, &gpsSpeed, &gpsMotion, &packetResetCount, NULL };
 
 	//-------------------------------------
-	Header headerMain(0,  0, 800, 60, "Main Menu", headerScheme);
-	Button buttonSetAlarms(buttonHCenter,  mb_y, mb_w, mb_h, "Set Tire Alarms", mainButtonScheme);
-	Button buttonEditSensors(buttonHCenter, mb_gap, mb_w, mb_h, "Pair Sensors", mainButtonScheme);
-	Button buttonMonitor(buttonHCenter, mb_gap, mb_w, mb_h, "Sensor Log", mainButtonScheme);
-	Button buttonStatus(buttonHCenter, mb_gap, mb_w, mb_h, "System Info", mainButtonScheme);
-	SlashButton systemMute(365, lowerRowV, 70, 58, "\x0E", backScheme);
-	Button* mainMenu[] = { &headerMain, &buttonDone, &systemMute, &buttonSetAlarms, &buttonEditSensors, &buttonCalibrate, &buttonMonitor, &buttonStatus, NULL };
+	static Header headerMain(0,  0, 800, 60, "Main Menu", headerScheme);
+	static Button buttonSetAlarms(buttonHCenter,  mb_y, mb_w, mb_h, "Set Tire Alarms", mainButtonScheme);
+	static Button buttonEditSensors(buttonHCenter, mb_gap, mb_w, mb_h, "Pair Sensors", mainButtonScheme);
+	static Button buttonMonitor(buttonHCenter, mb_gap, mb_w, mb_h, "Sensor Log", mainButtonScheme);
+	static Button buttonStatus(buttonHCenter, mb_gap, mb_w, mb_h, "System Info", mainButtonScheme);
+	static SlashButton systemMute(365, lowerRowV, 70, 58, "\x0E", backScheme);
+	static Button* mainMenu[] = { &headerMain, &buttonDone, &systemMute, &buttonSetAlarms, &buttonEditSensors, &buttonCalibrate, &buttonMonitor, &buttonStatus, NULL };
 
 	buttonSetAlarms.subButtons = setAlarmsMenu;
 	buttonEditSensors.subButtons = editSensorsMenu;
 	buttonMonitor.subButtons = packetMonitorMenu;
 	buttonStatus.subButtons = systemInfoMenu;
 
-	buttonCalibrate.touchFunc = (bool(*)(void*, void*))&doScreenCalibrate;
+	buttonCalibrate.touchFunc = doScreenCalibrate;
 	buttonGPSInfo.subButtons = gpsInfoMenu;
 	buttonFontInfo.subButtons = fontInfoMenu;
 
 	buttonDimScreen.setState(screenCanDim());
-	buttonDimScreen.touchFunc = (bool(*)(void*, void*))toggleDimScreen;
+	buttonDimScreen.touchFunc = toggleDimScreen;
 	buttonMPHMode.setState(!_gps.isKPHMode());
 	buttonMPHMode.altButton = &buttonKPHMode;
-	buttonMPHMode.touchFunc = (bool(*)(void*, void*))setMPHMode;
+	buttonMPHMode.touchFunc = setMPHMode;
 	buttonKPHMode.setState(_gps.isKPHMode());
 	buttonKPHMode.altButton = &buttonMPHMode;
-	buttonKPHMode.touchFunc = (bool(*)(void*, void*))setKPHMode;
+	buttonKPHMode.touchFunc = setKPHMode;
 
 	buttonFakeGPS.setState(_gps.fakeGPS());
-	buttonFakeGPS.touchFunc = (bool(*)(void*, void*))toggleFakeGPS;
+	buttonFakeGPS.touchFunc = toggleFakeGPS;
 	buttonFakePackets.setState(_packetMonitor.fakePackets());
-	buttonFakePackets.touchFunc = (bool(*)(void*, void*))toggleFakeSatellites;
+	buttonFakePackets.touchFunc = toggleFakeSensors;
 
-	buttonMinPressureMinus.touchFunc = (bool(*)(void*, void*))&minPressureMinus;
-	buttonMinPressurePlus.touchFunc = (bool(*)(void*, void*))&minPressurePlus;
+	buttonMinPressureMinus.touchFunc = minPressureMinus;
+	buttonMinPressurePlus.touchFunc = minPressurePlus;
 	valueMinPressure.setParameter(0, &_prefData.alarmPressureMin);
 
-	buttonMaxPressureMinus.touchFunc = (bool(*)(void*, void*))&maxPressureMinus;
-	buttonMaxPressurePlus.touchFunc = (bool(*)(void*, void*))&maxPressurePlus;
+	buttonMaxPressureMinus.touchFunc = maxPressureMinus;
+	buttonMaxPressurePlus.touchFunc = maxPressurePlus;
 	valueMaxPressure.setParameter(0, &_prefData.alarmPressureMax);
 
-	buttonMaxTemperatureMinus.touchFunc = (bool(*)(void*, void*))&maxTemperatureMinus;
-	buttonMaxTemperaturePlus.touchFunc = (bool(*)(void*, void*))&maxTemperaturePlus;
+	buttonMaxTemperatureMinus.touchFunc = maxTemperatureMinus;
+	buttonMaxTemperaturePlus.touchFunc = maxTemperaturePlus;
 	valueMaxTemperature.setParameter(0, &_prefData.alarmTempMax);
 
-	sensor0.touchFunc = (bool(*)(void*, void*))&doPairSensor;
-	sensor1.touchFunc = (bool(*)(void*, void*))&doPairSensor;
-	sensor2.touchFunc = (bool(*)(void*, void*))&doPairSensor;
-	sensor3.touchFunc = (bool(*)(void*, void*))&doPairSensor;
-	sensor4.touchFunc = (bool(*)(void*, void*))&doPairSensor;
-	sensor5.touchFunc = (bool(*)(void*, void*))&doPairSensor;
+	sensor0.touchFunc = doPairSensor;
+	sensor1.touchFunc = doPairSensor;
+	sensor2.touchFunc = doPairSensor;
+	sensor3.touchFunc = doPairSensor;
+	sensor4.touchFunc = doPairSensor;
+	sensor5.touchFunc = doPairSensor;
 
 	gpsCoordinate.setParameter(0, &_gpsData.latitude);
 	gpsCoordinate.setParameter(1, &_gpsData.longitude);
 	gpsSatellites.setParameter(0, &_gpsData.satellites);
-	gpsSpeed.setParameter(0, &_gpsData.speed);
-	gpsSpeed.setParameter(1, &_gpsData.heading);
 	gpsMotion.setParameter(0, &_gpsData.movingSeconds);
 	gpsMotion.setParameter(1, &_gpsData.stoppedSeconds);
 	packetResetCount.setParameter(0, &_radioCount);
 
 	systemMute.setState(!_beeper.muted());
-	systemMute.touchFunc = (bool(*)(void*, void*))toggleMute;
+	systemMute.touchFunc = toggleMute;
 
 	logView.resetPageNumber();
 

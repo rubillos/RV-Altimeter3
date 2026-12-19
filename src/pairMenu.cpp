@@ -5,288 +5,206 @@
 #include "beep.h"
 #include "packets.h"
 #include "touchscreen.h"
+#include "defs.h"
 
-extern void checkForNewPackets();
-extern String hexTitle(uint32_t id);
+namespace {
 
-class StringHeader : public StringLabel {
-	public:
-		StringHeader(int16_t x, int16_t y, int16_t w, int16_t h, String title, ButtonScheme& scheme, uint16_t titleInset=0,
-				void* param1=NULL, void* param2=NULL, void* param3=NULL, void* param4=NULL ) : 
-			StringLabel(x, y, w, h, title, scheme, titleInset) {};
-		bool isHeader() { return true; };
-};
+String hexTitle(uint32_t id) {
+	char buffer[10];
+	snprintf(buffer, sizeof(buffer), "%06lX", (unsigned long)id);
+	return buffer;
+}
 
 class IDEntryLabel : public Label {
 	public:
-		IDEntryLabel(int16_t x, int16_t y, int16_t w, int16_t h, String title, ButtonScheme& scheme, uint16_t titleInset=0,
-				void* param1=NULL, void* param2=NULL, void* param3=NULL, void* param4=NULL ) : 
-			Label(x, y, w, h, title, scheme, titleInset) {};
-		void drawTitle(String title, uint16_t x, uint16_t y, uint8_t sizeX, uint8_t sizeY, uint16_t textColor, int32_t backColor) {
+		using Label::Label;
+
+		void drawTitle(String title, uint16_t x, uint16_t y, uint8_t sizeX, uint8_t sizeY, uint16_t textColor, int32_t backColor) override {
 			Label::drawTitle(title, x, y, sizeX, sizeY, textColor, backColor);
 			if ((_blinkTime % 1000) < 800) {
-				uint16_t offset = titleWidth();
-				ButtonScheme sc = scheme();
-
-				_display.fillRect(_rect.x + _titleInset + offset, _rect.y + 6, 8*sc.sizeX - 8, 16*sc.sizeY - 10, sc.textColor);
+				_display.fillRect(_rect.x + _titleInset + titleWidth(), _rect.y + 6, 8*sizeX - 8, 16*sizeY - 10, textColor);
 			}
-		};
-		ButtonScheme scheme(bool pressed = false) {
+		}
+		ButtonScheme scheme(bool pressed = false) override {
 			ButtonScheme sc = Label::scheme(pressed);
-
-			if (title().length()==6) {
-				sc.borderColor = RA8875_GREEN;
-			}
-			else {
-				sc.borderColor = RA8875_RED;
-			}
+			sc.borderColor = title().length() == 6 ? RA8875_GREEN : RA8875_RED;
 			return sc;
-		};
-		uint8_t refresh() { 
-			checkForNewPackets();
-			return buttonRefreshRedraw;
-		};
-		void setTitle(String title) {
+		}
+		uint8_t refresh() override { return buttonRefreshRedraw; }
+		void setTitle(String title) override {
 			Label::setTitle(title);
 			_blinkTime = 0;
-		};
+		}
 	private:
 		elapsedMillis _blinkTime;
 };
 
+ButtonScheme sensorButtonScheme = { RA8875_YELLOW, RA8875_GRAY_DK, RA8875_WHITE, 3, 3 };
+ButtonScheme sensorKeyScheme = { RA8875_WHITE, RA8875_BLACK, RA8875_GRAY_DK, 3, 3 };
+
+class KeyButton : public Button {
+	public:
+		KeyButton(int i) : Button(20 + (i%4)*100, 148 + (i/4)*60, 102, 62, String("0123456789ABCDEF"[i]), sensorKeyScheme) {}
+};
+
 class RecentSensorButton : public Button {
 	public:
-		RecentSensorButton(int16_t x, int16_t y, int16_t w, int16_t h, String title, ButtonScheme& scheme,
-				void* param1=NULL, void* param2=NULL, void* param3=NULL, void* param4=NULL ) : 
-			Button(x, y, w, h, title, scheme) {};
-		bool visible() { return title().length() > 0; };
-		void setTitle(String title) {
-			_title = title;
-			_dirty = true; 
+		RecentSensorButton(int i) : Button(510, 148 + i*64, 220, 50, "", sensorButtonScheme) {}
+		bool visible() override { return _title.length() != 0; }
+		void setTitle(String title) override {
+			Button::setTitle(title);
 			_setTime = 0;
-		};
-		ButtonScheme scheme(bool pressed = false) {
+		}
+		ButtonScheme scheme(bool pressed = false) override {
 			ButtonScheme sc = Button::scheme(pressed);
-
-			if (_setTime < 500 ) {
+			if (_setTime < 500) {
 				sc.borderColor = RA8875_GREEN;
 				sc.textColor = RA8875_ORANGE;
 			}
 			return sc;
-		};
+		}
 	private:
 		elapsedMillis _setTime;
 };
 
-IDEntryLabel* entryField;
-Button* pairButton;
-bool performPair = false;
-RecentSensorButton* sensorButtons[4];
-uint16_t sensorButtonIndex = 0;
-uint32_t pairTimeStamp;
+// Keep the keypad and suggestion buttons off the loop stack across visits.
+KeyButton keys[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+RecentSensorButton recent[] = { 0, 1, 2, 3 };
 
-void checkForNewPackets() {
-	PacketBuff* log = _packetMonitor.packetLog();
-	uint16_t numPackets = log->length();
-	bool done = false;
+class RecentSensorsLabel : public Label {
+	public:
+		using Label::Label;
 
-	for (uint16_t i=0; !done && i<numPackets; i++) {
-		TPMSPacket packet = log->getSample(i);
-
-		if (packet.timeStamp > pairTimeStamp) {
-			sensorButtons[sensorButtonIndex]->setTitle(hexTitle(packet.id));
-			sensorButtonIndex = (sensorButtonIndex+1) % 4;
+		uint8_t refresh() override {
+			PacketBuff* log = _packetMonitor.packetLog();
+			if (!log) return buttonRefreshNone;
+			const uint32_t now = millis();
+			const uint16_t numPackets = log->length();
+			for (uint16_t i = 0; i < numPackets; ++i) {
+				TPMSPacket packet = log->getSample(i);
+				if (now - packet.timeStamp >= now - _lastCheck) break;
+				if (!packet.id || packet.error || packet.simulated) continue;
+				recent[_next].setTitle(hexTitle(packet.id));
+				_next = (_next + 1) % countof(recent);
+			}
+			_lastCheck = now;
+			return buttonRefreshNone;  // The blinking entry cursor refreshes this screen.
 		}
-		else {
-			done = true;
+	private:
+		uint32_t _lastCheck = millis();
+		uint16_t _next = 0;
+};
+
+class PairMenu : public Menu {
+	public:
+		PairMenu(uint16_t index, IDEntryLabel& entry, Button& pair, Label& error) :
+			_index(index), _entry(entry), _pair(pair), _error(error) {}
+
+		static bool addDigit(Menu* menu, Button* button) {
+			auto& self = *static_cast<PairMenu*>(menu);
+			String value = self._entry.title();
+			if (value.length() >= 6) {
+				_beeper.beep(200);
+				return false;
+			}
+			return self.setEntry(value + button->title());
 		}
-	}
-	pairTimeStamp = millis();
-}
 
-bool doEntryKey(Menu* menu, Button* button) {
-	button->draw(true, true);
+		static bool backspace(Menu* menu, Button*) {
+			auto& self = *static_cast<PairMenu*>(menu);
+			String value = self._entry.title();
+			if (!value.length()) {
+				_beeper.beep(200);
+				return false;
+			}
+			_touchScreen.allowNextRepeat();
+			return self.setEntry(value.substring(0, value.length() - 1));
+		}
 
-	String currentStr = entryField->title();
+		static bool clear(Menu* menu, Button*) {
+			return static_cast<PairMenu*>(menu)->setEntry("");
+		}
 
-	if (currentStr.length()<6) {
-		entryField->setTitle(currentStr + button->title());
-		entryField->draw(false, true);
-		delay(200);
-	}
-	else {
-		_beeper.beep(200);
-	}
+		static bool selectRecent(Menu* menu, Button* button) {
+			return static_cast<PairMenu*>(menu)->setEntry(button->title());
+		}
 
-	pairButton->setVisible(entryField->title().length()==6);
-	pairButton->draw(false, true);
+		static bool confirm(Menu* menu, Button*) {
+			auto& self = *static_cast<PairMenu*>(menu);
+			String value = self._entry.title();
+			if (value.length() != 6) return self.showError("Invalid ID");
+			uint32_t id = strtoul(value.c_str(), nullptr, 16);
+			if (!id) return self.showError("Invalid ID");
+			int16_t owner = _tireHandler.indexOfSensor(id);
+			if (owner >= 0 && owner != self._index) return self.showError("Already paired");
+			if (owner < 0 && !_tireHandler.setSensorID(self._index, id)) return self.showError("Invalid ID");
 
-	return false;
-}
+			menu->goBack();
+			return false;
+		}
 
-bool doBackspace(Menu* menu, Button* button) {
-	String currentStr = entryField->title();
+	private:
+		bool setEntry(const String& value) {
+			_entry.setTitle(value);
+			_pair.setVisible(value.length() == 6);
+			_error.setTitle("");
+			redrawInAltLayer();
+			return true;
+		}
 
-	button->draw(true, true);
+		bool showError(const char* message) {
+			_beeper.beep(200);
+			_error.setTitle(message);
+			redrawInAltLayer();
+			return true;
+		}
 
-	if (currentStr.length()>0) {
-		entryField->setTitle(currentStr.substring(0, currentStr.length()-1));
-		pairButton->hide();
-		pairButton->draw(false, true);
-		_touchScreen.allowNextRepeat();;
-	}
-	else {
-		_beeper.beep(200);
-	}
+		uint16_t _index;
+		IDEntryLabel& _entry;
+		Button& _pair;
+		Label& _error;
+};
 
-	delay(buttonFlashTime);
-	return false;
-}
-
-bool doClear(Menu* menu, Button* button) {
-	button->draw(true, true);
-	pairButton->hide();
-	pairButton->draw(false, true);
-	entryField->setTitle("");
-	delay(buttonFlashTime);
-	return false;
-}
-
-bool doSensorButton(Menu* menu, Button* button) {
-	button->draw(true, true);
-	pairButton->show();
-	pairButton->draw(false, true);
-	entryField->setTitle(button->title());
-	entryField->draw(false, true);
-	delay(buttonFlashTime);
-	return false;
-}
-
-bool doPair(Menu* menu, Button* button) {
-	performPair = true;
-	menu->goBack();
-	return false;
-}
-
-String hexTitle(uint32_t id) {
-	char buffer[10];
-	snprintf(buffer, sizeof(buffer), "%06X", id);
-	return buffer;
-}
+} // namespace
 
 void runPairMenu(uint16_t index) {
-	pairTimeStamp = millis();
-	sensorButtonIndex = 0;
-
 	ButtonScheme sensorLabelScheme = { RA8875_WHITE, RA8875_BLACK, RA8875_BLACK, 3, 3 };
-	ButtonScheme sensorButtonScheme = { RA8875_YELLOW, RA8875_GRAY_DK, RA8875_WHITE, 3, 3 };
-	ButtonScheme sensorKeyScheme = { RA8875_WHITE, RA8875_BLACK, RA8875_GRAY_DK, 3, 3 };
 	ButtonScheme IDEntryScheme = { RA8875_YELLOW, RA8875_BLACK, RA8875_GREEN, 4, 3, buttonAlignLeft };
 	ButtonScheme clearScheme = { RA8875_WHITE, RA8875_BLACK, RA8875_GRAY_DK, 2, 2 };
 	ButtonScheme backspaceScheme = { RA8875_WHITE, RA8875_BLACK, RA8875_GRAY_DK, 4, 4 };
 	ButtonScheme pairSensorScheme = { RA8875_WHITE, RA8875_GREEN, RA8875_GREEN, 3, 3 };
-
+	ButtonScheme errorScheme = { RA8875_RED, RA8875_BLACK, RA8875_BLACK, 2, 2 };
 	ButtonScheme sc = headerScheme;
-
 	sc.sizeX = 3;
 
-	StringHeader headerPairSensor(0,  0, 800, 60, "Pair %s Tire", sc);
+	Header header(0, 0, 800, 60, String("Pair ") + _tireHandler.tireName(index) + " Tire", sc);
+	RecentSensorsLabel label(440, 80, 360, 50, "Recent Sensors", sensorLabelScheme);
+	IDEntryLabel entry(100, 80, 240, 50, "", IDEntryScheme, 14);
+	Button clear(20, 80, 64, 50, "X", clearScheme);
+	Button backspace(356, 80, 64, 50, "\x1B", backspaceScheme);
+	Label error(156, 408, 330, 58, "", errorScheme);
+	Button pair(buttonRightSide, 408, -20, 58, "Pair Sensor", pairSensorScheme);
 
-	String tireName = _tireHandler.tireName(index);
-	headerPairSensor.setParameter(0, tireName.c_str());
+	uint32_t id = _tireHandler.idForSensor(index);
+	if (id) entry.setTitle(hexTitle(id));
 
-	Serial.println(tireName);
-
-	constexpr uint16_t sensLeft = 440;
-	constexpr uint16_t sensTop = 148;
-	constexpr uint16_t sensWidth = 360;
-	constexpr uint16_t sensHeight = 50;
-	constexpr uint16_t sensVGap = 14;
-
-	Label labelChooseSensor(sensLeft,  80, sensWidth, 50, "Recent Sensors", sensorLabelScheme);
-
-	for (uint16_t i=0; i<4; i++) {
-		sensorButtons[i] = new RecentSensorButton(sensLeft+70, sensTop+i*(sensHeight+sensVGap), sensWidth-70*2, sensHeight, "", sensorButtonScheme);
-		sensorButtons[i]->touchFunc = (bool(*)(void*, void*))&doSensorButton;
+	for (auto& button : recent) {
+		button.setTitle("");
+		button.touchFunc = PairMenu::selectRecent;
 	}
+	for (auto& key : keys) key.touchFunc = PairMenu::addDigit;
+	clear.touchFunc = PairMenu::clear;
+	backspace.touchFunc = PairMenu::backspace;
+	pair.touchFunc = PairMenu::confirm;
+	pair.hide();
 
-	constexpr uint16_t keysLeft = 20;
-	constexpr uint16_t keysTop = 148;
-	constexpr uint16_t keysWidth = 100;
-	constexpr uint16_t keysHeight = 60;
-
-	IDEntryLabel IDEntryField(keysLeft+80,  80, 240, 50, "", IDEntryScheme);
-
-	IDEntryField.setTitleInset(14);
-	entryField = &IDEntryField;
-
-	uint32_t id = _prefData.sensorIDs[index];
-
-	if (id != 0) {
-		IDEntryField.setTitle(hexTitle(id));
-	}
-
-	Button buttonClear(keysLeft, 80, 80-16, 50, "X", clearScheme);
-	Button buttonBackspace(keysLeft+320+16, 80, 80-16, 50, "\x1B", backspaceScheme);
-
-	buttonClear.touchFunc = (bool(*)(void*, void*))&doClear;
-	buttonBackspace.touchFunc = (bool(*)(void*, void*))&doBackspace;
-
-	Button* keys[16];
-	const char keyLabels[] = "0123456789ABCDEF";
-
-	for (uint16_t i=0; i<16; i++) {
-		keys[i] = new Button(keysLeft+(i%4)*keysWidth,  keysTop+(i/4)*keysHeight, keysWidth+2, keysHeight+2, String(keyLabels[i]), sensorKeyScheme);
-		keys[i]->touchFunc = (bool(*)(void*, void*))&doEntryKey;
-	}
-
-	Button buttonPair(buttonRightSide, 408, -20, 58, "Pair Sensor", pairSensorScheme);
-	buttonPair.touchFunc = (bool(*)(void*, void*))&doPair;
-	buttonPair.hide();
-
-	pairButton = &buttonPair;
-
-	Button* pairSensorMenu[] = { &headerPairSensor, &buttonBack,
-									&labelChooseSensor,
-									sensorButtons[0], sensorButtons[1], sensorButtons[2], sensorButtons[3],
-									&IDEntryField, &buttonBackspace, &buttonClear,
-									keys[0], keys[1], keys[2], keys[3], keys[4], keys[5], keys[6], keys[7],
-									keys[8], keys[9], keys[10], keys[11], keys[12], keys[13], keys[14], keys[15],
-									&buttonPair,
-									NULL };
-
-	Menu menu;
-
-	menu.run(pairSensorMenu);
-
-	if (performPair) {
-		int32_t id = -1;
-		String str = IDEntryField.title();
-
-		if (str.length()==6) {
-			const char* chars = str.c_str();
-			uint32_t value = 0;
-			
-			for (uint16_t i=0; i<6; i++) {
-				uint8_t c = chars[i];
-
-				if (c>='0' && c<='9') {
-					c = c - '0';
-				}
-				else {
-					c = c - 'A' + 10;
-				}
-
-				value |= c << ((5-i)*4);
-			}
-			id = value;
-		}
-
-		if (id != -1 && id != 0) {
-			_tireHandler.setSensorID(index, id);
-		}
-		else {
-			_beeper.beep(200);
-		}
-	}
+	Button* buttons[] = {
+		&header, &buttonBack, &label, &recent[0], &recent[1], &recent[2], &recent[3],
+		&entry, &backspace, &clear,
+		&keys[0], &keys[1], &keys[2], &keys[3], &keys[4], &keys[5], &keys[6], &keys[7],
+		&keys[8], &keys[9], &keys[10], &keys[11], &keys[12], &keys[13], &keys[14], &keys[15],
+		&error, &pair, nullptr
+	};
+	PairMenu menu(index, entry, pair, error);
+	menu.run(buttons);
 }

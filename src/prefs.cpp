@@ -23,13 +23,17 @@ void Prefs::readPrefs() {
 	_prefData.alarmPressureMin = _preferences.getFloat("pressMin", 80.0);
 	_prefData.alarmPressureMax = _preferences.getFloat("pressMax", 120.0);
 	_prefData.alarmTempMax = _preferences.getFloat("tempMax", 140.0);
-	if (_preferences.getBytes("touchMatrix", &_prefData.touchCalibration, sizeof(_prefData.touchCalibration))) {
-		_touchScreen.setTouchMatrix(&_prefData.touchCalibration);
+	auto& calibration = _prefData.touchCalibration;
+	if (!_preferences.isKey("touchMatrix") ||
+	    _preferences.getBytes("touchMatrix", &calibration, sizeof(calibration)) != sizeof(calibration)) {
+		calibration = {};
 	}
+	_touchScreen.setTouchMatrix(&calibration);
 	_beeper.setMute(_preferences.getBool("mute", false));
 	_gps.setFakeGPS(_preferences.getBool("fakeGPS", false));
 	_gps.setKPHMode(_preferences.getBool("kphMode", false));
-	_packetMonitor.setFakePackets(_preferences.getBool("fakePackets", false));
+	// Sensor simulation is for the current bench session only.
+	_packetMonitor.setFakePackets(false);
 	setScreenCanDim(_preferences.getBool("screenCanDim", true));
 }
 
@@ -47,7 +51,6 @@ void Prefs::writePrefs() {
 	_preferences.putBool("mute", _beeper.muted());
 	_preferences.putBool("fakeGPS", _gps.fakeGPS());
 	_preferences.putBool("kphMode", _gps.isKPHMode());
-	_preferences.putBool("fakePackets", _packetMonitor.fakePackets());
 	_preferences.putBool("screenCanDim", screenCanDim());
 
 }

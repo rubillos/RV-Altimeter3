@@ -1,0 +1,6 @@
+[submodule "lib/Adafruit_RA8875"]
+	path = lib/Adafruit_RA8875
+	url = https://github.com/rubillos/Adafruit_RA8875.git
+[submodule "lib/Heltec_ESP32"]
+	path = lib/Heltec_ESP32
+	url = https://github.com/rubillos/Heltec_ESP32.git
