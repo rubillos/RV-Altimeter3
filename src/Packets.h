@@ -6,7 +6,7 @@
 
 // #define PACKET_DEBUG
 
-constexpr uint32_t radioResetInterval = 5 * 60 * 1000;		// 5 seconds
+constexpr uint32_t radioResetInterval = 5 * 60 * 1000;		// 5 minutes
 
 // negative pressure or temperature indicates last value before stopping
 constexpr float noDataValue = -1000;		// no data yet
@@ -75,6 +75,7 @@ class PacketMonitor {
 	public:
 		void begin();
 		bool getPacket(TPMSPacket* packet);
+		bool isRadioHealthy(); // New method to check radio health
 
 		void setFakePackets(bool doFakes);
 		bool fakePackets() { return _doFakePackets; };
@@ -84,6 +85,7 @@ class PacketMonitor {
 	private:
 		void queueNextFake();
 		void makeFakePacket(TPMSPacket* packet);
+		void resetRadioIfNeeded(); // New method for smarter reset logic
 
 		PacketBuff* _packetLog = NULL;
 

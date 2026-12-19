@@ -167,7 +167,20 @@ bool packetsEqual(TPMSPacket* p1, TPMSPacket* p2) {
 
 bool PacketMonitor::getPacket(TPMSPacket* packet) {
     static TPMSPacket lastPacket;
+    static uint32_t lastInterruptCount = 0;
+    static elapsedMillis interruptCheckTimer;
     bool result = false;
+
+    // Check if interrupts have stopped coming (potential radio lockup)
+    if (interruptCheckTimer > 30000) { // Check every 30 seconds
+        if (packetReceiveCount == lastInterruptCount) {
+            // No interrupts in 30 seconds, but we might still be receiving valid packets
+            // This could indicate interrupt handler issues
+            Serial.printf("Warning: No interrupts for 30s (count=%d)\n", packetReceiveCount);
+        }
+        lastInterruptCount = packetReceiveCount;
+        interruptCheckTimer = 0;
+    }
 
     if (_doFakePackets && _fakePacketTime > _fakePacketDelay) {
         makeFakePacket(packet);
@@ -179,11 +192,16 @@ bool PacketMonitor::getPacket(TPMSPacket* packet) {
     while (!result && (packetReceiveCount != packetProcessCount)) {
         // Serial.printf("getPacket: %d packets available (%d, %d)\n", packetReceiveCount-packetProcessCount, packetReceiveCount, packetProcessCount);
         packetProcessCount = packetProcessCount + 1;
+        
+        static uint16_t consecutiveFailures = 0;
 
         byte byteArr[16];
         int state = radio.readData(byteArr, 16);
 
         if (state == RADIOLIB_ERR_NONE) {
+            // Reset failure counter on successful read
+            consecutiveFailures = 0;
+            
             // Serial.printf("Received data\n");
             receivedPacket++;
 
@@ -248,15 +266,35 @@ bool PacketMonitor::getPacket(TPMSPacket* packet) {
             #endif
         }
         else {
-            Serial.printf("Failed, code = %d.\n", state);
+            Serial.printf("Failed to read data, code = %d.\n", state);
+            
+            // If we're getting consistent read failures, the radio might be in a bad state
+            consecutiveFailures++;
+            
+            if (consecutiveFailures > 10) {
+                Serial.println("Too many consecutive read failures - resetting radio");
+                _beeper.beep(200, false);
+                begin(); // Reset radio
+                consecutiveFailures = 0;
+            }
         }
 
-        radio.startReceive();
+        // Always restart receive mode after processing
+        int16_t restartState = radio.startReceive();
+        if (restartState != RADIOLIB_ERR_NONE) {
+            Serial.printf("Failed to restart receive mode: %d\n", restartState);
+            // This is a serious problem - force a reset
+            begin();
+        }
+        
         yield();
     }
 
+    // Check for radio health issues more frequently
+    resetRadioIfNeeded();
+    
     if (lastPacketRecv > radioResetInterval) {
-        Serial.printf("Reset packet receiver.\n");
+        Serial.printf("Reset packet receiver (timeout after %d ms).\n", (uint32_t)lastPacketRecv);
         _beeper.beep(500, false);
         begin(); // reset radio
 
@@ -272,6 +310,49 @@ bool PacketMonitor::getPacket(TPMSPacket* packet) {
     }
 
     return result;
+}
+
+bool PacketMonitor::isRadioHealthy() {
+    // Try to read a register to see if the radio is responsive
+    // This is a simple test - if we can't read registers, the radio is definitely not working
+    int16_t state = radio.getChipVersion();
+    if (state < 0) {
+        Serial.printf("Radio not responding to register reads: %d\n", state);
+        return false;
+    }
+    
+    // Check if we can read RSSI (another indicator of radio health)
+    float rssi = radio.getRSSI();
+    if (rssi == 0) {
+        // RSSI of exactly 0 might indicate a problem, but not always
+        Serial.printf("Radio RSSI reads as 0 (potential issue)\n");
+    }
+    
+    return true;
+}
+
+void PacketMonitor::resetRadioIfNeeded() {
+    static elapsedMillis healthCheckTimer;
+    
+    // Check radio health every 60 seconds
+    if (healthCheckTimer > 60000) {
+        if (!isRadioHealthy()) {
+            Serial.println("Radio health check failed - resetting");
+            _beeper.beep(300, false);
+            begin(); // Reset radio
+            
+            // Log the reset
+            TPMSPacket resetPacket;
+            resetPacket.id = 0;
+            resetPacket.timeStamp = millis();
+            resetPacket.pressure = radioResetValue;
+            resetPacket.timeSincePacket = lastRecv;
+            resetPacket.error = false;
+            _packetLog->addSample(resetPacket);
+            _tireHandler.adjustForRadioReset();
+        }
+        healthCheckTimer = 0;
+    }
 }
 
 PacketMonitor _packetMonitor;
