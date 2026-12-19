@@ -95,9 +95,9 @@ class Button {
 		ButtonRect _rect;
 };
 
-class SlashButton : public Button {
+class StateButton : public Button {
 	public:
-		SlashButton(int16_t x, int16_t y, int16_t w, int16_t h, String title, ButtonScheme& scheme, bool state=false ) :
+		StateButton(int16_t x, int16_t y, int16_t w, int16_t h, String title, ButtonScheme& scheme, bool state=false ) :
 			Button(x, y, w, h, title, scheme) {
 				_state = state;
 		};
@@ -105,13 +105,22 @@ class SlashButton : public Button {
 		uint8_t refresh() {
 			return _dirty ? buttonRefreshRedraw : buttonRefreshNone;
 		};
+		StateButton* altButton = NULL;
+	private:
+		bool _state;
+};
+
+class SlashButton : public StateButton {
+	public:
+		SlashButton(int16_t x, int16_t y, int16_t w, int16_t h, String title, ButtonScheme& scheme, bool state=false ) :
+			StateButton(x, y, w, h, title, scheme, state) {
+		};
 		void draw(bool pressed=false, bool forceBackground=false) {
 			Button::draw(pressed, forceBackground);
 			if (!_state) {
 				_dataDisplay.drawThickLine(_display, _rect.x+5, _rect.y+_rect.h-6, _rect.x+_rect.w-6, _rect.y+5, 5, RA8875_RED, true);
 			}
 		};
-		SlashButton* altButton = NULL;
 	private:
 		bool _state;
 };
